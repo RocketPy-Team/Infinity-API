@@ -18,7 +18,6 @@ from rocketpy import Function, Flight
 from rocketpy._encoders import RocketPyEncoder
 
 from engine.views.environment import EnvironmentSimulation
-from engine.views.flight import FlightSimulation
 from engine.views.motor import MotorSimulation
 from engine.views.rocket import RocketSimulation
 
@@ -135,7 +134,6 @@ def _populate_simulation_attributes(obj, attribute_class, attributes):
         return
 
     mappings = (
-        (FlightSimulation, (), (), {"message", "rocket", "env"}),
         (RocketSimulation, ("rocket",), ("rocket",), {"message", "motor"}),
         (
             MotorSimulation,

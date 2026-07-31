@@ -10,6 +10,7 @@ from engine.views.environment import (
     EnvironmentCreated,
     EnvironmentRetrieved,
 )
+from engine.views.summary import Curve, CurveList
 from engine.models.environment import EnvironmentModel
 from src.dependencies import EnvironmentControllerDep
 
@@ -142,3 +143,27 @@ async def get_environment_simulation(
     """
     with tracer.start_as_current_span("get_environment_simulation"):
         return await controller.get_environment_simulation(environment_id)
+
+
+@router.get("/{environment_id}/curves")
+async def list_environment_curves(
+    environment_id: str,
+    controller: EnvironmentControllerDep,
+) -> CurveList:
+    """List the plottable atmospheric profiles for an environment."""
+    with tracer.start_as_current_span("list_environment_curves"):
+        return await controller.list_environment_curves(environment_id)
+
+
+@router.get("/{environment_id}/curves/{name}")
+async def get_environment_curve(
+    environment_id: str,
+    name: str,
+    controller: EnvironmentControllerDep,
+    max_points: int = 800,
+) -> Curve:
+    """Return a single decimated environment profile (LTTB) ready to plot."""
+    with tracer.start_as_current_span("get_environment_curve"):
+        return await controller.get_environment_curve(
+            environment_id, name, max_points
+        )

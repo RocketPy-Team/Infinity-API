@@ -9,6 +9,7 @@ from engine.views.rocket import (
     RocketCreated,
     RocketDrawingGeometry,
 )
+from engine.views.summary import Curve, CurveList
 from engine.models.motor import MotorModel
 from engine.models.rocket import (
     RocketModel,
@@ -120,3 +121,19 @@ class RocketController(ControllerBase):
         rocket = await self.get_rocket_by_id(rocket_id)
         rocket_service = RocketService.from_rocket_model(rocket.rocket)
         return rocket_service.get_rocket_simulation()
+
+    @controller_exception_handler
+    async def list_rocket_curves(self, rocket_id: str) -> CurveList:
+        """List the plottable curves for a persisted rocket."""
+        rocket = await self.get_rocket_by_id(rocket_id)
+        rocket_service = RocketService.from_rocket_model(rocket.rocket)
+        return rocket_service.list_curves()
+
+    @controller_exception_handler
+    async def get_rocket_curve(
+        self, rocket_id: str, name: str, max_points: int = 800
+    ) -> Curve:
+        """Return a single decimated rocket curve by name."""
+        rocket = await self.get_rocket_by_id(rocket_id)
+        rocket_service = RocketService.from_rocket_model(rocket.rocket)
+        return rocket_service.get_curve(name, max_points)

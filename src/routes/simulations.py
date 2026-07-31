@@ -18,11 +18,11 @@ from fastapi import (
     WebSocketDisconnect,
     status,
 )
-from fastapi.responses import JSONResponse
 from opentelemetry import trace
 
 from engine.jobs import JobStatus, JobSubmitted, JobView, spec_hash
 from engine.jobs.runner import run_flight_simulation
+from engine.views.summary import FlightSummary
 from src.dependencies import (
     FlightControllerDep,
     JobManagerDep,
@@ -102,23 +102,16 @@ async def cancel_simulation(
         return view
 
 
-@router.get(
-    "/simulations/{job_id}/result",
-    responses={
-        200: {"description": "Completed simulation result"},
-    },
-    response_model=None,
-)
+@router.get("/simulations/{job_id}/result")
 async def get_simulation_result(
     job_id: str,
     jobs: JobManagerDep,
-) -> JSONResponse:
+) -> FlightSummary:
     """
-    Fetch a completed job's result.
+    Fetch a completed flight simulation's typed summary.
 
     Returns 404 if the job is unknown and 409 if it exists but has not
-    completed (still running, failed or cancelled). The result payload is
-    retyped to the ``FlightSummary`` model in item 3.
+    completed (still running, failed or cancelled).
     """
     with tracer.start_as_current_span("get_simulation_result"):
         view = jobs.get(job_id)
@@ -132,7 +125,7 @@ async def get_simulation_result(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Result not available; job is {view.status.value}",
             )
-        return JSONResponse(content=jobs.get_result(job_id))
+        return FlightSummary(**jobs.get_result(job_id))
 
 
 @router.websocket("/simulations/{job_id}/ws")

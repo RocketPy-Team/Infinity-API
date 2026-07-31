@@ -11,6 +11,7 @@ from engine.views.motor import (
     MotorRetrieved,
     MotorDrawingGeometryView,
 )
+from engine.views.summary import Curve, CurveList
 from engine.models.motor import MotorModel
 from src.dependencies import MotorControllerDep
 
@@ -160,3 +161,25 @@ async def get_motor_drawing_geometry(
     """
     with tracer.start_as_current_span("get_motor_drawing_geometry"):
         return await controller.get_motor_drawing_geometry(motor_id)
+
+
+@router.get("/{motor_id}/curves")
+async def list_motor_curves(
+    motor_id: str,
+    controller: MotorControllerDep,
+) -> CurveList:
+    """List the plottable curves available for a motor."""
+    with tracer.start_as_current_span("list_motor_curves"):
+        return await controller.list_motor_curves(motor_id)
+
+
+@router.get("/{motor_id}/curves/{name}")
+async def get_motor_curve(
+    motor_id: str,
+    name: str,
+    controller: MotorControllerDep,
+    max_points: int = 800,
+) -> Curve:
+    """Return a single decimated motor curve (LTTB) ready to plot."""
+    with tracer.start_as_current_span("get_motor_curve"):
+        return await controller.get_motor_curve(motor_id, name, max_points)

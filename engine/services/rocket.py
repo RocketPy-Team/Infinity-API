@@ -34,6 +34,8 @@ from engine.views.rocket import (
     DrawingBounds,
 )
 from engine.views.motor import MotorSimulation
+from engine.views.summary import Curve, CurveList
+from engine.curves import ROCKET_CURVES, build_curve, list_curves
 from engine.serialization import collect_attributes
 
 
@@ -129,6 +131,17 @@ class RocketService:
         )
         rocket_simulation = RocketSimulation(**encoded_attributes)
         return rocket_simulation
+
+    def list_curves(self) -> CurveList:
+        """List the plottable rocket curves available for decimated fetch."""
+        return CurveList(
+            message="Available rocket curves",
+            curves=list_curves(self._rocket, ROCKET_CURVES),
+        )
+
+    def get_curve(self, name: str, max_points: int = 800) -> Curve:
+        """Return a single decimated rocket curve by name."""
+        return build_curve(self._rocket, name, ROCKET_CURVES, max_points)
 
     def get_rocket_binary(self) -> bytes:
         """

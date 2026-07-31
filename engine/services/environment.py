@@ -5,6 +5,8 @@ import dill
 from rocketpy.environment.environment import Environment as RocketPyEnvironment
 from engine.models.environment import EnvironmentModel
 from engine.views.environment import EnvironmentSimulation
+from engine.views.summary import Curve, CurveList
+from engine.curves import ENVIRONMENT_CURVES, build_curve, list_curves
 from engine.serialization import collect_attributes
 
 
@@ -60,6 +62,19 @@ class EnvironmentService:
         )
         env_simulation = EnvironmentSimulation(**encoded_attributes)
         return env_simulation
+
+    def list_curves(self) -> CurveList:
+        """List the plottable environment profiles available for fetch."""
+        return CurveList(
+            message="Available environment curves",
+            curves=list_curves(self._environment, ENVIRONMENT_CURVES),
+        )
+
+    def get_curve(self, name: str, max_points: int = 800) -> Curve:
+        """Return a single decimated environment profile by name."""
+        return build_curve(
+            self._environment, name, ENVIRONMENT_CURVES, max_points
+        )
 
     def get_environment_binary(self) -> bytes:
         """

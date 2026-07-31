@@ -23,18 +23,15 @@ def run_flight_simulation(spec: dict, *, report: Callable) -> dict:
     from engine.models.flight import FlightModel
     from engine.services.flight import FlightService
 
-    import json
-
     model = FlightModel(**spec)
     report(0.15, "building", "Assembling RocketPy objects")
     service = FlightService.from_flight_model(model)
 
     report(0.30, "integrating", "Running 6-DOF solve")
-    # NOTE: item 3 swaps this for the typed `get_flight_summary()`.
-    simulation = service.get_flight_simulation()
+    summary = service.get_flight_summary()
 
     report(0.95, "encoding", "Serializing results")
-    result = json.loads(simulation.model_dump_json())
+    result = summary.model_dump(mode="json")
     report(1.0, "done", None)
     return result
 

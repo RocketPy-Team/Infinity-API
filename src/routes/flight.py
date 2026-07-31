@@ -15,10 +15,15 @@ from fastapi import (
 from opentelemetry import trace
 
 from engine.views.flight import (
-    FlightSimulation,
     FlightCreated,
     FlightRetrieved,
     FlightImported,
+)
+from engine.views.summary import (
+    Curve,
+    CurveList,
+    FlightSummary,
+    TrajectoryCurve,
 )
 from engine.models.environment import EnvironmentModel
 from engine.models.flight import FlightModel, FlightWithReferencesRequest
@@ -305,12 +310,69 @@ async def update_flight_rocket(
 async def get_flight_simulation(
     flight_id: str,
     controller: FlightControllerDep,
-) -> FlightSimulation:
+) -> FlightSummary:
     """
-    Simulates a flight
+    Simulate a flight and return the typed summary (hero scalars + event
+    timeline). Heavy curves are fetched separately, decimated, from the
+    ``/curves`` and ``/trajectory`` endpoints.
 
     ## Args
     ``` flight_id: Flight ID ```
     """
-    with tracer.start_as_current_span("get_flight_simulation"):
-        return await controller.get_flight_simulation(flight_id)
+    with tracer.start_as_current_span("get_flight_summary"):
+        return await controller.get_flight_summary(flight_id)
+
+
+@router.get("/{flight_id}/curves")
+async def list_flight_curves(
+    flight_id: str,
+    controller: FlightControllerDep,
+) -> CurveList:
+    """
+    List the plottable curves available for a simulated flight.
+
+    ## Args
+    ``` flight_id: Flight ID ```
+    """
+    with tracer.start_as_current_span("list_flight_curves"):
+        return await controller.list_flight_curves(flight_id)
+
+
+@router.get("/{flight_id}/curves/{name}")
+async def get_flight_curve(
+    flight_id: str,
+    name: str,
+    controller: FlightControllerDep,
+    max_points: int = 800,
+) -> Curve:
+    """
+    Return a single decimated flight curve (LTTB) ready to plot.
+
+    ## Args
+    ```
+        flight_id: Flight ID
+        name: curve name (see GET /flights/{id}/curves)
+        max_points: decimation point budget (default 800)
+    ```
+    """
+    with tracer.start_as_current_span("get_flight_curve"):
+        return await controller.get_flight_curve(flight_id, name, max_points)
+
+
+@router.get("/{flight_id}/trajectory")
+async def get_flight_trajectory(
+    flight_id: str,
+    controller: FlightControllerDep,
+    max_points: int = 1000,
+) -> TrajectoryCurve:
+    """
+    Return the decimated 3-D trajectory (ground track / playback data source).
+
+    ## Args
+    ```
+        flight_id: Flight ID
+        max_points: decimation point budget (default 1000)
+    ```
+    """
+    with tracer.start_as_current_span("get_flight_trajectory"):
+        return await controller.get_flight_trajectory(flight_id, max_points)

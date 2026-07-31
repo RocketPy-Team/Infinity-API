@@ -3,6 +3,7 @@ from src.controllers.interface import (
     controller_exception_handler,
 )
 from engine.views.motor import MotorSimulation, MotorDrawingGeometryView
+from engine.views.summary import Curve, CurveList
 from engine.models.motor import MotorModel
 from engine.services.motor import MotorService
 
@@ -81,3 +82,19 @@ class MotorController(ControllerBase):
         motor = await self.get_motor_by_id(motor_id)
         motor_service = MotorService.from_motor_model(motor.motor)
         return motor_service.get_drawing_geometry()
+
+    @controller_exception_handler
+    async def list_motor_curves(self, motor_id: str) -> CurveList:
+        """List the plottable curves for a persisted motor."""
+        motor = await self.get_motor_by_id(motor_id)
+        motor_service = MotorService.from_motor_model(motor.motor)
+        return motor_service.list_curves()
+
+    @controller_exception_handler
+    async def get_motor_curve(
+        self, motor_id: str, name: str, max_points: int = 800
+    ) -> Curve:
+        """Return a single decimated motor curve by name."""
+        motor = await self.get_motor_by_id(motor_id)
+        motor_service = MotorService.from_motor_model(motor.motor)
+        return motor_service.get_curve(name, max_points)

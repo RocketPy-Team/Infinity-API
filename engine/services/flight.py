@@ -34,11 +34,19 @@ from engine.models.sub.aerosurfaces import (
     Parachute,
 )
 from engine.models.sub.tanks import MotorTank, TankFluids, TankKinds
-from engine.views.flight import FlightSimulation
-from engine.views.rocket import RocketSimulation
-from engine.views.motor import MotorSimulation
-from engine.views.environment import EnvironmentSimulation
-from engine.serialization import collect_attributes
+from engine.views.summary import (
+    Curve,
+    CurveList,
+    FlightEvent,
+    FlightSummary,
+    TrajectoryCurve,
+)
+from engine.curves import (
+    FLIGHT_CURVES,
+    build_curve,
+    build_trajectory,
+    list_curves,
+)
 
 
 class FlightService:
@@ -455,24 +463,143 @@ class FlightService:
     # Simulation & export
     # ------------------------------------------------------------------
 
-    def get_flight_simulation(self) -> FlightSimulation:
+    def _scalar(self, attr: str):
+        """Read a scalar flight attribute as a float, or None if unavailable."""
+        try:
+            value = getattr(self.flight, attr)
+            return None if value is None else float(value)
+        except Exception:
+            return None
+
+    def _event_timeline(self) -> list[FlightEvent]:
+        """Build the flight event timeline from documented scalar attributes.
+
+        Derived from stable, versioned attributes (rail exit, motor burnout,
+        apogee, parachute deployments, impact) rather than the internal event
+        trigger objects, so it stays robust across RocketPy versions.
         """
-        Get the simulation of the flight.
+        events: list[FlightEvent] = [
+            FlightEvent(kind="ignition", name="Ignition", time=0.0)
+        ]
+
+        oor = self._scalar("out_of_rail_time")
+        if oor is not None:
+            events.append(
+                FlightEvent(
+                    kind="out_of_rail",
+                    name="Rail exit",
+                    time=oor,
+                    velocity=self._scalar("out_of_rail_velocity"),
+                )
+            )
+
+        try:
+            burnout = float(self.flight.rocket.motor.burn_out_time)
+        except Exception:
+            burnout = None
+        if burnout is not None:
+            events.append(
+                FlightEvent(kind="burnout", name="Motor burnout", time=burnout)
+            )
+
+        apogee_time = self._scalar("apogee_time")
+        if apogee_time is not None:
+            events.append(
+                FlightEvent(
+                    kind="apogee",
+                    name="Apogee",
+                    time=apogee_time,
+                    altitude=self._scalar("apogee"),
+                )
+            )
+
+        for entry in getattr(self.flight, "parachute_events", None) or []:
+            try:
+                deploy_time = float(entry[0])
+                parachute = entry[1]
+                name = getattr(parachute, "name", "Parachute")
+            except Exception:
+                continue
+            events.append(
+                FlightEvent(
+                    kind="parachute_deployment",
+                    name=f"{name} deployment",
+                    time=deploy_time,
+                )
+            )
+
+        t_final = self._scalar("t_final")
+        if t_final is not None:
+            events.append(
+                FlightEvent(
+                    kind="impact",
+                    name="Impact",
+                    time=t_final,
+                    velocity=self._scalar("impact_velocity"),
+                )
+            )
+
+        events.sort(key=lambda e: e.time)
+        return events
+
+    def get_flight_summary(self) -> FlightSummary:
+        """
+        Build the typed hero-scalars + event-timeline summary (the default
+        simulate payload). Heavy discretized curves are served separately by
+        the per-curve endpoints.
 
         Returns:
-            FlightSimulation
+            FlightSummary
         """
-        encoded_attributes = collect_attributes(
-            self.flight,
-            [
-                FlightSimulation,
-                RocketSimulation,
-                MotorSimulation,
-                EnvironmentSimulation,
-            ],
+        x_impact = self._scalar("x_impact")
+        y_impact = self._scalar("y_impact")
+        drift = None
+        if x_impact is not None and y_impact is not None:
+            drift = float((x_impact**2 + y_impact**2) ** 0.5)
+
+        return FlightSummary(
+            apogee=self._scalar("apogee"),
+            apogee_time=self._scalar("apogee_time"),
+            apogee_x=self._scalar("apogee_x"),
+            apogee_y=self._scalar("apogee_y"),
+            apogee_freestream_speed=self._scalar("apogee_freestream_speed"),
+            max_speed=self._scalar("max_speed"),
+            max_speed_time=self._scalar("max_speed_time"),
+            max_mach_number=self._scalar("max_mach_number"),
+            max_mach_number_time=self._scalar("max_mach_number_time"),
+            max_acceleration=self._scalar("max_acceleration"),
+            max_acceleration_time=self._scalar("max_acceleration_time"),
+            max_dynamic_pressure=self._scalar("max_dynamic_pressure"),
+            out_of_rail_time=self._scalar("out_of_rail_time"),
+            out_of_rail_velocity=self._scalar("out_of_rail_velocity"),
+            out_of_rail_stability_margin=self._scalar(
+                "out_of_rail_stability_margin"
+            ),
+            initial_stability_margin=self._scalar("initial_stability_margin"),
+            max_stability_margin=self._scalar("max_stability_margin"),
+            min_stability_margin=self._scalar("min_stability_margin"),
+            flight_time=self._scalar("t_final"),
+            x_impact=x_impact,
+            y_impact=y_impact,
+            impact_velocity=self._scalar("impact_velocity"),
+            drift=drift,
+            events=self._event_timeline(),
         )
-        flight_simulation = FlightSimulation(**encoded_attributes)
-        return flight_simulation
+
+    def list_curves(self) -> CurveList:
+        """List the plottable flight curves available for decimated fetch."""
+        return CurveList(
+            flight_time=self._scalar("t_final"),
+            curves=list_curves(self.flight, FLIGHT_CURVES),
+        )
+
+    def get_curve(self, name: str, max_points: int = 800) -> Curve:
+        """Return a single decimated flight curve by name."""
+        return build_curve(self.flight, name, FLIGHT_CURVES, max_points)
+
+    def get_trajectory(self, max_points: int = 1000) -> TrajectoryCurve:
+        """Return the decimated 3-D trajectory (ground track / playback)."""
+        return build_trajectory(self.flight, max_points)
 
     def get_flight_rpy(self) -> bytes:
         """

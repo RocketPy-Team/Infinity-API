@@ -4,7 +4,13 @@ from src.controllers.interface import (
     ControllerBase,
     controller_exception_handler,
 )
-from engine.views.flight import FlightSimulation, FlightCreated, FlightImported
+from engine.views.flight import FlightCreated, FlightImported
+from engine.views.summary import (
+    Curve,
+    CurveList,
+    FlightSummary,
+    TrajectoryCurve,
+)
 from engine.models.flight import (
     FlightModel,
     FlightWithReferencesRequest,
@@ -146,25 +152,50 @@ class FlightController(ControllerBase):
         return flight_service.get_flight_rpy()
 
     @controller_exception_handler
-    async def get_flight_simulation(
+    async def get_flight_summary(
         self,
         flight_id: str,
-    ) -> FlightSimulation:
+    ) -> FlightSummary:
         """
-        Simulate a rocket flight.
+        Simulate a flight and return the typed hero-scalars + event timeline.
 
         Args:
             flight_id: str
 
         Returns:
-            Flight simulation view.
+            FlightSummary
 
         Raises:
             HTTP 404 Not Found: If the flight does not exist in the database.
         """
         flight = await self.get_flight_by_id(flight_id)
         flight_service = FlightService.from_flight_model(flight.flight)
-        return flight_service.get_flight_simulation()
+        return flight_service.get_flight_summary()
+
+    @controller_exception_handler
+    async def list_flight_curves(self, flight_id: str) -> CurveList:
+        """List the plottable curves available for a simulated flight."""
+        flight = await self.get_flight_by_id(flight_id)
+        flight_service = FlightService.from_flight_model(flight.flight)
+        return flight_service.list_curves()
+
+    @controller_exception_handler
+    async def get_flight_curve(
+        self, flight_id: str, name: str, max_points: int = 800
+    ) -> Curve:
+        """Return a single decimated flight curve by name."""
+        flight = await self.get_flight_by_id(flight_id)
+        flight_service = FlightService.from_flight_model(flight.flight)
+        return flight_service.get_curve(name, max_points)
+
+    @controller_exception_handler
+    async def get_flight_trajectory(
+        self, flight_id: str, max_points: int = 1000
+    ) -> TrajectoryCurve:
+        """Return the decimated 3-D trajectory for a simulated flight."""
+        flight = await self.get_flight_by_id(flight_id)
+        flight_service = FlightService.from_flight_model(flight.flight)
+        return flight_service.get_trajectory(max_points)
 
     async def _persist_model(self, model_cls, model_instance) -> str:
         repo_cls = RepositoryInterface.get_model_repo(model_cls)

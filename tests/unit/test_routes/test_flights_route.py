@@ -13,9 +13,9 @@ from engine.views.flight import (
     FlightCreated,
     FlightImported,
     FlightRetrieved,
-    FlightSimulation,
     FlightView,
 )
+from engine.views.summary import FlightSummary
 
 from src.dependencies import get_flight_controller
 
@@ -40,7 +40,7 @@ def stub_flight_dump(stub_environment_dump, stub_rocket_dump):
 
 @pytest.fixture
 def stub_flight_simulate_dump():
-    flight_simulate = FlightSimulation()
+    flight_simulate = FlightSummary()
     flight_simulate_json = flight_simulate.model_dump_json()
     return json.loads(flight_simulate_json)
 
@@ -53,7 +53,10 @@ def mock_controller_instance():
         mock_controller.get_flight_by_id = AsyncMock()
         mock_controller.put_flight_by_id = AsyncMock()
         mock_controller.delete_flight_by_id = AsyncMock()
-        mock_controller.get_flight_simulation = AsyncMock()
+        mock_controller.get_flight_summary = AsyncMock()
+        mock_controller.list_flight_curves = AsyncMock()
+        mock_controller.get_flight_curve = AsyncMock()
+        mock_controller.get_flight_trajectory = AsyncMock()
         mock_controller.get_rocketpy_flight_rpy = AsyncMock()
         mock_controller.import_flight_from_rpy = AsyncMock()
         mock_controller.get_flight_notebook = AsyncMock()
@@ -478,19 +481,17 @@ def test_get_flight_simulation(
     stub_flight_simulate_dump, mock_controller_instance
 ):
     mock_response = AsyncMock(
-        return_value=FlightSimulation(**stub_flight_simulate_dump)
+        return_value=FlightSummary(**stub_flight_simulate_dump)
     )
-    mock_controller_instance.get_flight_simulation = mock_response
+    mock_controller_instance.get_flight_summary = mock_response
     response = client.get('/flights/123/simulate')
     assert response.status_code == 200
     assert response.json() == stub_flight_simulate_dump
-    mock_controller_instance.get_flight_simulation.assert_called_once_with(
-        '123'
-    )
+    mock_controller_instance.get_flight_summary.assert_called_once_with('123')
 
 
 def test_get_flight_simulation_not_found(mock_controller_instance):
-    mock_controller_instance.get_flight_simulation.side_effect = HTTPException(
+    mock_controller_instance.get_flight_summary.side_effect = HTTPException(
         status_code=status.HTTP_404_NOT_FOUND
     )
     response = client.get('/flights/123/simulate')
@@ -499,12 +500,74 @@ def test_get_flight_simulation_not_found(mock_controller_instance):
 
 
 def test_get_flight_simulation_server_error(mock_controller_instance):
-    mock_controller_instance.get_flight_simulation.side_effect = HTTPException(
+    mock_controller_instance.get_flight_summary.side_effect = HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR
     )
     response = client.get('/flights/123/simulate')
     assert response.status_code == 500
     assert response.json() == {'detail': 'Internal Server Error'}
+
+
+def test_list_flight_curves(mock_controller_instance):
+    from engine.views.summary import CurveInfo, CurveList
+
+    mock_controller_instance.list_flight_curves = AsyncMock(
+        return_value=CurveList(
+            flight_time=64.9,
+            curves=[CurveInfo(name="altitude", label="Altitude", y_unit="m")],
+        )
+    )
+    response = client.get('/flights/123/curves')
+    assert response.status_code == 200
+    body = response.json()
+    assert body['curves'][0]['name'] == 'altitude'
+    mock_controller_instance.list_flight_curves.assert_called_once_with('123')
+
+
+def test_get_flight_curve(mock_controller_instance):
+    from engine.views.summary import Curve
+
+    mock_controller_instance.get_flight_curve = AsyncMock(
+        return_value=Curve(
+            name="altitude",
+            x=[0.0, 1.0],
+            y=[0.0, 100.0],
+            n_points=2,
+            source_points=800,
+            decimated=True,
+        )
+    )
+    response = client.get('/flights/123/curves/altitude?max_points=2')
+    assert response.status_code == 200
+    body = response.json()
+    assert body['name'] == 'altitude'
+    assert body['decimated'] is True
+    mock_controller_instance.get_flight_curve.assert_called_once_with(
+        '123', 'altitude', 2
+    )
+
+
+def test_get_flight_trajectory(mock_controller_instance):
+    from engine.views.summary import TrajectoryCurve
+
+    mock_controller_instance.get_flight_trajectory = AsyncMock(
+        return_value=TrajectoryCurve(
+            t=[0.0, 1.0],
+            x=[0.0, 1.0],
+            y=[0.0, 2.0],
+            z=[0.0, 100.0],
+            n_points=2,
+            source_points=800,
+            decimated=True,
+        )
+    )
+    response = client.get('/flights/123/trajectory')
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body['z']) == 2
+    mock_controller_instance.get_flight_trajectory.assert_called_once_with(
+        '123', 1000
+    )
 
 
 def test_read_rocketpy_flight_rpy(mock_controller_instance):

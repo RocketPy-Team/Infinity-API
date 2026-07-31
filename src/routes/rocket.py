@@ -11,6 +11,7 @@ from engine.views.rocket import (
     RocketRetrieved,
     RocketDrawingGeometry,
 )
+from engine.views.summary import Curve, CurveList
 from engine.models.rocket import (
     RocketModel,
     RocketWithMotorReferenceRequest,
@@ -202,3 +203,25 @@ async def get_rocket_drawing_geometry(
     """
     with tracer.start_as_current_span("get_rocket_drawing_geometry"):
         return await controller.get_rocket_drawing_geometry(rocket_id)
+
+
+@router.get("/{rocket_id}/curves")
+async def list_rocket_curves(
+    rocket_id: str,
+    controller: RocketControllerDep,
+) -> CurveList:
+    """List the plottable curves available for a rocket."""
+    with tracer.start_as_current_span("list_rocket_curves"):
+        return await controller.list_rocket_curves(rocket_id)
+
+
+@router.get("/{rocket_id}/curves/{name}")
+async def get_rocket_curve(
+    rocket_id: str,
+    name: str,
+    controller: RocketControllerDep,
+    max_points: int = 800,
+) -> Curve:
+    """Return a single decimated rocket curve (LTTB) ready to plot."""
+    with tracer.start_as_current_span("get_rocket_curve"):
+        return await controller.get_rocket_curve(rocket_id, name, max_points)

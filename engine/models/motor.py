@@ -56,7 +56,7 @@ class MotorModel(ApiBaseModel):
     coordinate_system_orientation: Literal[
         'nozzle_to_combustion_chamber', 'combustion_chamber_to_nozzle'
     ] = 'nozzle_to_combustion_chamber'
-    reshape_thrust_curve: Union[bool, tuple] = False
+    reshape_thrust_curve: Union[bool, list[float]] = False
 
     @field_validator('tanks', mode='before')
     @classmethod

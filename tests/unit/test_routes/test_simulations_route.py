@@ -120,11 +120,13 @@ def test_result_conflict_when_not_completed():
 def test_result_returns_payload_when_completed():
     fake = MagicMock()
     fake.get.return_value = JobView(job_id="j1", status=JobStatus.COMPLETED)
-    fake.get_result.return_value = {"apogee": 100.0}
+    fake.get_result.return_value = {"apogee": 100.0, "flight_time": 60.0}
     _override_jobs(fake)
     resp = client.get("/simulations/j1/result")
     assert resp.status_code == 200
-    assert resp.json() == {"apogee": 100.0}
+    body = resp.json()
+    assert body["apogee"] == 100.0
+    assert body["flight_time"] == 60.0
 
 
 def test_websocket_streams_progress_to_completion():

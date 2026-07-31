@@ -1,4 +1,4 @@
-from typing import Optional, Any
+from typing import Optional
 from datetime import datetime, timezone, timedelta
 from pydantic import ConfigDict, Field
 from engine.views.interface import ApiBaseView
@@ -12,18 +12,14 @@ def _default_future_datetime() -> datetime:
 
 class EnvironmentSimulation(ApiBaseView):
     """
-    Environment simulation view that handles dynamically
-    encoded RocketPy Environment attributes.
+    Typed scalar summary of a RocketPy Environment.
 
-    Uses the new rocketpy_encoder which may return
-    different attributes based on the actual RocketPy Environment object.
-    The model allows extra fields to accommodate
-    any new attributes that might be encoded.
+    Only fully-typed scalars live here (no ``Any``). The discretized
+    atmospheric ``Function`` profiles (pressure, temperature, wind, ...) are
+    served, decimated, from the environment per-curve endpoints instead.
     """
 
-    model_config = ConfigDict(
-        ser_json_exclude_none=True, extra='allow', arbitrary_types_allowed=True
-    )
+    model_config = ConfigDict(ser_json_exclude_none=True, extra='ignore')
 
     message: str = "Environment successfully simulated"
 
@@ -51,31 +47,6 @@ class EnvironmentSimulation(ApiBaseView):
     datetime_date: Optional[datetime] = Field(
         default_factory=_default_future_datetime
     )
-
-    # Function attributes
-    # discretized by rocketpy_encoder
-    # serialized by RocketPyEncoder
-    ellipsoid: Optional[Any] = None
-    barometric_height: Optional[Any] = None
-    barometric_height_ISA: Optional[Any] = None
-    pressure: Optional[Any] = None
-    pressure_ISA: Optional[Any] = None
-    temperature: Optional[Any] = None
-    temperature_ISA: Optional[Any] = None
-    density: Optional[Any] = None
-    speed_of_sound: Optional[Any] = None
-    dynamic_viscosity: Optional[Any] = None
-    gravity: Optional[Any] = None
-    somigliana_gravity: Optional[Any] = None
-    wind_speed: Optional[Any] = None
-    wind_direction: Optional[Any] = None
-    wind_heading: Optional[Any] = None
-    wind_velocity_x: Optional[Any] = None
-    wind_velocity_y: Optional[Any] = None
-    calculate_earth_radius: Optional[Any] = None
-    decimal_degrees_to_arc_seconds: Optional[Any] = None
-    geodesic_to_utm: Optional[Any] = None
-    utm_to_geodesic: Optional[Any] = None
 
 
 class EnvironmentView(EnvironmentModel):

@@ -28,6 +28,8 @@ from engine.views.drawing import (
     MotorDrawingGeometry,
     MotorPatch,
 )
+from engine.views.summary import Curve, CurveList
+from engine.curves import MOTOR_CURVES, build_curve, list_curves
 from engine.serialization import collect_attributes
 
 
@@ -235,6 +237,17 @@ class MotorService:
         )
         motor_simulation = MotorSimulation(**encoded_attributes)
         return motor_simulation
+
+    def list_curves(self) -> CurveList:
+        """List the plottable motor curves available for decimated fetch."""
+        return CurveList(
+            message="Available motor curves",
+            curves=list_curves(self._motor, MOTOR_CURVES),
+        )
+
+    def get_curve(self, name: str, max_points: int = 800) -> Curve:
+        """Return a single decimated motor curve by name."""
+        return build_curve(self._motor, name, MOTOR_CURVES, max_points)
 
     def get_motor_binary(self) -> bytes:
         """
