@@ -168,6 +168,16 @@ def test_stateless_simulation_end_to_end():
     assert body["trajectory"]["n_points"] > 0
     curve_names = {c["name"] for c in body["curves"]}
     assert "altitude" in curve_names
+    # attitude quaternion is included for playback and is normalized
+    att = body["attitude"]
+    assert att["n_points"] > 0
+    norm = (
+        att["e0"][0] ** 2
+        + att["e1"][0] ** 2
+        + att["e2"][0] ** 2
+        + att["e3"][0] ** 2
+    )
+    assert abs(norm - 1.0) < 1e-3
 
 
 def test_websocket_streams_progress_to_completion():

@@ -38,6 +38,7 @@ def run_flight_simulation(spec: dict, *, report: Callable) -> dict:
 
     report(0.85, "curves", "Decimating curves")
     trajectory = service.get_trajectory()
+    attitude = service.get_attitude()
     curves = []
     available = {c.name for c in service.list_curves().curves}
     for name in DEFAULT_RESULT_CURVES:
@@ -46,7 +47,10 @@ def run_flight_simulation(spec: dict, *, report: Callable) -> dict:
 
     report(0.95, "encoding", "Serializing results")
     result = FlightRunResult(
-        summary=summary, trajectory=trajectory, curves=curves
+        summary=summary,
+        trajectory=trajectory,
+        attitude=attitude,
+        curves=curves,
     ).model_dump(mode="json")
     report(1.0, "done", None)
     return result

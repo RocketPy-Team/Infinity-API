@@ -160,4 +160,5 @@ class FlightRunResult(ApiBaseView):
     message: str = "Flight simulated"
     summary: FlightSummary = Field(default_factory=FlightSummary)
     trajectory: TrajectoryCurve = Field(default_factory=TrajectoryCurve)
+    attitude: AttitudeCurve = Field(default_factory=AttitudeCurve)
     curves: list[Curve] = Field(default_factory=list)
