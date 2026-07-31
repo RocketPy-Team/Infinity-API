@@ -167,7 +167,11 @@ def test_stateless_simulation_end_to_end():
     assert body["summary"]["apogee"] > 1000
     assert body["trajectory"]["n_points"] > 0
     curve_names = {c["name"] for c in body["curves"]}
+    # The result bundles the FULL curve catalog (not just the 4 starters) so
+    # the client's attribute browser has everything without re-simulating.
     assert "altitude" in curve_names
+    assert {"speed", "acceleration", "mach_number"} <= curve_names
+    assert len(curve_names) >= 8
     # attitude quaternion is included for playback and is normalized
     att = body["attitude"]
     assert att["n_points"] > 0

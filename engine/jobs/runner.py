@@ -39,11 +39,16 @@ def run_flight_simulation(spec: dict, *, report: Callable) -> dict:
     report(0.85, "curves", "Decimating curves")
     trajectory = service.get_trajectory()
     attitude = service.get_attitude()
+    # Bundle EVERY available curve (not just the starters): a completed job's
+    # worker process is gone, so the client can't fetch more later — it must
+    # get the full catalog up front to power the attribute browser. Each curve
+    # is decimated, so the whole set stays small.
     curves = []
-    available = {c.name for c in service.list_curves().curves}
-    for name in DEFAULT_RESULT_CURVES:
-        if name in available:
-            curves.append(service.get_curve(name))
+    for info in service.list_curves().curves:
+        try:
+            curves.append(service.get_curve(info.name))
+        except Exception:  # noqa: BLE001 - a curve may be N/A for this flight
+            continue
 
     report(0.95, "encoding", "Serializing results")
     result = FlightRunResult(
