@@ -20,6 +20,7 @@ from engine.views.flight import (
     FlightImported,
 )
 from engine.views.summary import (
+    AttitudeCurve,
     Curve,
     CurveList,
     FlightSummary,
@@ -376,3 +377,23 @@ async def get_flight_trajectory(
     """
     with tracer.start_as_current_span("get_flight_trajectory"):
         return await controller.get_flight_trajectory(flight_id, max_points)
+
+
+@router.get("/{flight_id}/attitude")
+async def get_flight_attitude(
+    flight_id: str,
+    controller: FlightControllerDep,
+    max_points: int = 1000,
+) -> AttitudeCurve:
+    """
+    Return the decimated attitude quaternion (e0..e3) — the data source for
+    the 3-D flight playback (DESIGN.md sec.6.6).
+
+    ## Args
+    ```
+        flight_id: Flight ID
+        max_points: decimation point budget (default 1000)
+    ```
+    """
+    with tracer.start_as_current_span("get_flight_attitude"):
+        return await controller.get_flight_attitude(flight_id, max_points)

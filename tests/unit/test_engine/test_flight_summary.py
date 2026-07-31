@@ -8,7 +8,12 @@ module via the ``simulated_flight_service`` fixture.
 import pytest
 
 from engine.exceptions import EngineValidationError
-from engine.views.summary import Curve, FlightSummary, TrajectoryCurve
+from engine.views.summary import (
+    AttitudeCurve,
+    Curve,
+    FlightSummary,
+    TrajectoryCurve,
+)
 
 
 def test_flight_summary_scalars(simulated_flight_service):
@@ -68,3 +73,24 @@ def test_trajectory_axes_are_aligned_and_decimated(simulated_flight_service):
     assert len(traj.t) == len(traj.x) == len(traj.y) == len(traj.z) == n
     # altitude climbs from ~launch elevation
     assert max(traj.z) > min(traj.z)
+
+
+def test_attitude_quaternion_is_normalized(simulated_flight_service):
+    att = simulated_flight_service.get_attitude(max_points=200)
+    assert isinstance(att, AttitudeCurve)
+    n = att.n_points
+    assert n <= 200
+    assert (
+        len(att.t)
+        == len(att.e0)
+        == len(att.e1)
+        == len(att.e2)
+        == len(att.e3)
+        == n
+    )
+    # a unit quaternion: e0^2 + e1^2 + e2^2 + e3^2 ~= 1 at every frame
+    for i in range(n):
+        norm = (
+            att.e0[i] ** 2 + att.e1[i] ** 2 + att.e2[i] ** 2 + att.e3[i] ** 2
+        )
+        assert abs(norm - 1.0) < 1e-3

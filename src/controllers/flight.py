@@ -6,6 +6,7 @@ from src.controllers.interface import (
 )
 from engine.views.flight import FlightCreated, FlightImported
 from engine.views.summary import (
+    AttitudeCurve,
     Curve,
     CurveList,
     FlightSummary,
@@ -196,6 +197,15 @@ class FlightController(ControllerBase):
         flight = await self.get_flight_by_id(flight_id)
         flight_service = FlightService.from_flight_model(flight.flight)
         return flight_service.get_trajectory(max_points)
+
+    @controller_exception_handler
+    async def get_flight_attitude(
+        self, flight_id: str, max_points: int = 1000
+    ) -> AttitudeCurve:
+        """Return the decimated attitude quaternion for a simulated flight."""
+        flight = await self.get_flight_by_id(flight_id)
+        flight_service = FlightService.from_flight_model(flight.flight)
+        return flight_service.get_attitude(max_points)
 
     async def _persist_model(self, model_cls, model_instance) -> str:
         repo_cls = RepositoryInterface.get_model_repo(model_cls)

@@ -57,6 +57,7 @@ def mock_controller_instance():
         mock_controller.list_flight_curves = AsyncMock()
         mock_controller.get_flight_curve = AsyncMock()
         mock_controller.get_flight_trajectory = AsyncMock()
+        mock_controller.get_flight_attitude = AsyncMock()
         mock_controller.get_rocketpy_flight_rpy = AsyncMock()
         mock_controller.import_flight_from_rpy = AsyncMock()
         mock_controller.get_flight_notebook = AsyncMock()
@@ -566,6 +567,30 @@ def test_get_flight_trajectory(mock_controller_instance):
     body = response.json()
     assert len(body['z']) == 2
     mock_controller_instance.get_flight_trajectory.assert_called_once_with(
+        '123', 1000
+    )
+
+
+def test_get_flight_attitude(mock_controller_instance):
+    from engine.views.summary import AttitudeCurve
+
+    mock_controller_instance.get_flight_attitude = AsyncMock(
+        return_value=AttitudeCurve(
+            t=[0.0, 1.0],
+            e0=[1.0, 0.99],
+            e1=[0.0, 0.01],
+            e2=[0.0, 0.0],
+            e3=[0.0, 0.0],
+            n_points=2,
+            source_points=800,
+            decimated=True,
+        )
+    )
+    response = client.get('/flights/123/attitude')
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body['e0']) == 2
+    mock_controller_instance.get_flight_attitude.assert_called_once_with(
         '123', 1000
     )
 

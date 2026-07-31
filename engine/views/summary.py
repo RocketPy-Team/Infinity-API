@@ -126,6 +126,27 @@ class TrajectoryCurve(ApiBaseView):
     decimated: bool = False
 
 
+class AttitudeCurve(ApiBaseView):
+    """Decimated attitude-quaternion solution over time (DESIGN.md sec.6.6).
+
+    The data source for flight playback: the solver's quaternion
+    (e0, e1, e2, e3) drives the rocket's orientation each frame. Decimated to a
+    display rate in the engine — playback never re-simulates.
+    """
+
+    model_config = ConfigDict(ser_json_exclude_none=True)
+
+    message: str = "Attitude retrieved"
+    t: list[float] = Field(default_factory=list)
+    e0: list[float] = Field(default_factory=list)
+    e1: list[float] = Field(default_factory=list)
+    e2: list[float] = Field(default_factory=list)
+    e3: list[float] = Field(default_factory=list)
+    n_points: int = 0
+    source_points: int = 0
+    decimated: bool = False
+
+
 class FlightRunResult(ApiBaseView):
     """Everything a client needs from one simulation run.
 

@@ -35,6 +35,7 @@ from engine.models.sub.aerosurfaces import (
 )
 from engine.models.sub.tanks import MotorTank, TankFluids, TankKinds
 from engine.views.summary import (
+    AttitudeCurve,
     Curve,
     CurveList,
     FlightEvent,
@@ -43,6 +44,7 @@ from engine.views.summary import (
 )
 from engine.curves import (
     FLIGHT_CURVES,
+    build_attitude,
     build_curve,
     build_trajectory,
     list_curves,
@@ -600,6 +602,10 @@ class FlightService:
     def get_trajectory(self, max_points: int = 1000) -> TrajectoryCurve:
         """Return the decimated 3-D trajectory (ground track / playback)."""
         return build_trajectory(self.flight, max_points)
+
+    def get_attitude(self, max_points: int = 1000) -> AttitudeCurve:
+        """Return the decimated attitude quaternion (playback data source)."""
+        return build_attitude(self.flight, max_points)
 
     def get_flight_rpy(self) -> bytes:
         """

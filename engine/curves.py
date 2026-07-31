@@ -19,7 +19,12 @@ from rocketpy.mathutils.function import Function
 
 from engine.decimation import lttb, lttb_indices
 from engine.exceptions import EngineValidationError
-from engine.views.summary import Curve, CurveInfo, TrajectoryCurve
+from engine.views.summary import (
+    AttitudeCurve,
+    Curve,
+    CurveInfo,
+    TrajectoryCurve,
+)
 
 # name -> (label, y_unit, x_label, sample_domain)
 FLIGHT_CURVES: dict[str, tuple] = {
@@ -152,6 +157,30 @@ def build_trajectory(flight, max_points: int = 1000) -> TrajectoryCurve:
         x=x[idx].tolist(),
         y=y[idx].tolist(),
         z=z[idx].tolist(),
+        n_points=len(idx),
+        source_points=int(t.shape[0]),
+        decimated=len(idx) < int(t.shape[0]),
+    )
+
+
+def build_attitude(flight, max_points: int = 1000) -> AttitudeCurve:
+    """Decimate the attitude quaternion (e0..e3), sampled at shared indices.
+
+    Indices are chosen by LTTB on e0 and applied to time and all four
+    quaternion components so orientation frames stay aligned.
+    """
+    t = np.asarray(flight.e0.x_array, dtype=float)
+    e0 = np.asarray(flight.e0.y_array, dtype=float)
+    e1 = np.asarray(flight.e1.y_array, dtype=float)
+    e2 = np.asarray(flight.e2.y_array, dtype=float)
+    e3 = np.asarray(flight.e3.y_array, dtype=float)
+    idx = lttb_indices(t, e0, max_points)
+    return AttitudeCurve(
+        t=t[idx].tolist(),
+        e0=e0[idx].tolist(),
+        e1=e1[idx].tolist(),
+        e2=e2[idx].tolist(),
+        e3=e3[idx].tolist(),
         n_points=len(idx),
         source_points=int(t.shape[0]),
         decimated=len(idx) < int(t.shape[0]),
