@@ -3,6 +3,7 @@ from typing import Annotated
 
 from fastapi import Depends
 
+from engine.jobs import JobManager
 from src.controllers.rocket import RocketController
 from src.controllers.motor import MotorController
 from src.controllers.environment import EnvironmentController
@@ -56,6 +57,22 @@ def get_flight_controller() -> FlightController:
     return FlightController()
 
 
+@cache
+def get_job_manager() -> JobManager:
+    """
+    Provides a process-wide singleton JobManager.
+
+    One instance owns all worker processes and the result cache for the life
+    of the API process (the desktop sidecar is single-process). Using
+    functools.cache guarantees the routes and the WebSocket share the same
+    manager instance.
+
+    Returns:
+        JobManager: Shared simulation-job manager.
+    """
+    return JobManager()
+
+
 RocketControllerDep = Annotated[
     RocketController, Depends(get_rocket_controller)
 ]
@@ -66,3 +83,4 @@ EnvironmentControllerDep = Annotated[
 FlightControllerDep = Annotated[
     FlightController, Depends(get_flight_controller)
 ]
+JobManagerDep = Annotated[JobManager, Depends(get_job_manager)]
