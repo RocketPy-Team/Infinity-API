@@ -13,6 +13,7 @@ from engine.views.motor import (
 )
 from engine.views.summary import Curve, CurveList
 from engine.models.motor import MotorModel
+from engine.services.motor import MotorService
 from src.dependencies import MotorControllerDep
 
 router = APIRouter(
@@ -140,6 +141,22 @@ async def get_motor_simulation(
     """
     with tracer.start_as_current_span("get_motor_simulation"):
         return await controller.get_motor_simulation(motor_id)
+
+
+@router.post("/drawing-geometry")
+async def post_motor_drawing_geometry(
+    motor: MotorModel,
+) -> MotorDrawingGeometryView:
+    """
+    Build motor drawing geometry from an inline motor spec — stateless, no
+    database. Mirrors ``GET /motors/{id}/drawing-geometry`` for an in-memory
+    motor.
+
+    ## Args
+    ``` motor: models.Motor JSON ```
+    """
+    with tracer.start_as_current_span("post_motor_drawing_geometry"):
+        return MotorService.from_motor_model(motor).get_drawing_geometry()
 
 
 @router.get("/{motor_id}/drawing-geometry")

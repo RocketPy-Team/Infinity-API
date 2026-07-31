@@ -16,6 +16,7 @@ from engine.models.rocket import (
     RocketModel,
     RocketWithMotorReferenceRequest,
 )
+from engine.services.rocket import RocketService
 from src.dependencies import RocketControllerDep
 
 router = APIRouter(
@@ -183,6 +184,22 @@ async def simulate_rocket(
     """
     with tracer.start_as_current_span("get_rocket_simulation"):
         return await controller.get_rocket_simulation(rocket_id)
+
+
+@router.post("/drawing-geometry")
+async def post_rocket_drawing_geometry(
+    rocket: RocketModel,
+) -> RocketDrawingGeometry:
+    """
+    Build drawing geometry from an inline rocket spec — stateless, no database
+    (the desktop-sidecar / vertical-slice path). Mirrors the persisted
+    ``GET /rockets/{id}/drawing-geometry`` but for an in-memory rocket.
+
+    ## Args
+    ``` rocket: models.Rocket JSON ```
+    """
+    with tracer.start_as_current_span("post_rocket_drawing_geometry"):
+        return RocketService.from_rocket_model(rocket).get_drawing_geometry()
 
 
 @router.get("/{rocket_id}/drawing-geometry")
