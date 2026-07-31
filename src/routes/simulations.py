@@ -22,7 +22,8 @@ from opentelemetry import trace
 
 from engine.jobs import JobStatus, JobSubmitted, JobView, spec_hash
 from engine.jobs.runner import run_flight_simulation
-from engine.views.summary import FlightSummary
+from engine.models.flight import FlightModel
+from engine.views.summary import FlightRunResult
 from src.dependencies import (
     FlightControllerDep,
     JobManagerDep,
@@ -41,6 +42,34 @@ router = APIRouter(
 tracer = trace.get_tracer(__name__)
 
 
+@router.post("/simulations", status_code=202)
+async def submit_simulation(
+    flight: FlightModel,
+    jobs: JobManagerDep,
+) -> JobSubmitted:
+    """
+    Submit a full flight spec for stateless simulation in a worker process.
+
+    No persistence / database required (the desktop-sidecar path): the posted
+    spec is hashed and either served from cache or queued as a new
+    worker-process job. Poll ``GET /simulations/{job_id}`` or stream
+    ``WS /simulations/{job_id}/ws``; fetch ``GET /simulations/{job_id}/result``.
+
+    ## Args
+    ``` flight: models.Flight JSON ```
+    """
+    with tracer.start_as_current_span("submit_simulation"):
+        spec = flight.model_dump(mode="json")
+        view = jobs.submit(
+            run_flight_simulation,
+            args=(spec,),
+            hash_key=spec_hash(spec),
+        )
+        return JobSubmitted(
+            job_id=view.job_id, status=view.status, cached=view.cached
+        )
+
+
 @router.post("/flights/{flight_id}/simulations", status_code=202)
 async def submit_flight_simulation(
     flight_id: str,
@@ -48,7 +77,7 @@ async def submit_flight_simulation(
     jobs: JobManagerDep,
 ) -> JobSubmitted:
     """
-    Submit a flight for asynchronous simulation in a worker process.
+    Submit a *persisted* flight for asynchronous simulation in a worker process.
 
     Loads the persisted flight, hashes its resolved spec, and either returns a
     cached result immediately or queues a new worker-process job. Poll
@@ -106,9 +135,10 @@ async def cancel_simulation(
 async def get_simulation_result(
     job_id: str,
     jobs: JobManagerDep,
-) -> FlightSummary:
+) -> FlightRunResult:
     """
-    Fetch a completed flight simulation's typed summary.
+    Fetch a completed flight simulation's combined result (summary + trajectory
+    + starter curves).
 
     Returns 404 if the job is unknown and 409 if it exists but has not
     completed (still running, failed or cancelled).
@@ -125,7 +155,7 @@ async def get_simulation_result(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Result not available; job is {view.status.value}",
             )
-        return FlightSummary(**jobs.get_result(job_id))
+        return FlightRunResult(**jobs.get_result(job_id))
 
 
 @router.websocket("/simulations/{job_id}/ws")

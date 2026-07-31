@@ -10,18 +10,24 @@ from __future__ import annotations
 import time
 from typing import Callable
 
+# Curves included in the default combined result (the vertical-slice starters).
+DEFAULT_RESULT_CURVES = ("altitude", "speed", "mach_number", "acceleration")
+
 
 def run_flight_simulation(spec: dict, *, report: Callable) -> dict:
     """Build a flight from its spec dict and simulate it in this process.
 
-    Progress is stage-based: RocketPy's ODE solve is a single blocking call
-    with no fine-grained callback, so we report the coarse phases around it.
-    Imports are local so the worker only pays the (heavy) RocketPy import cost
-    inside the child process.
+    Returns a combined ``FlightRunResult`` (summary + decimated trajectory +
+    a starter set of decimated curves) so a client can render tiles and a plot
+    from one fetch. Progress is stage-based: RocketPy's ODE solve is a single
+    blocking call with no fine-grained callback, so we report the coarse phases
+    around it. Imports are local so the worker only pays the (heavy) RocketPy
+    import cost inside the child process.
     """
     report(0.05, "loading", "Parsing flight spec")
     from engine.models.flight import FlightModel
     from engine.services.flight import FlightService
+    from engine.views.summary import FlightRunResult
 
     model = FlightModel(**spec)
     report(0.15, "building", "Assembling RocketPy objects")
@@ -30,8 +36,18 @@ def run_flight_simulation(spec: dict, *, report: Callable) -> dict:
     report(0.30, "integrating", "Running 6-DOF solve")
     summary = service.get_flight_summary()
 
+    report(0.85, "curves", "Decimating curves")
+    trajectory = service.get_trajectory()
+    curves = []
+    available = {c.name for c in service.list_curves().curves}
+    for name in DEFAULT_RESULT_CURVES:
+        if name in available:
+            curves.append(service.get_curve(name))
+
     report(0.95, "encoding", "Serializing results")
-    result = summary.model_dump(mode="json")
+    result = FlightRunResult(
+        summary=summary, trajectory=trajectory, curves=curves
+    ).model_dump(mode="json")
     report(1.0, "done", None)
     return result
 

@@ -124,3 +124,19 @@ class TrajectoryCurve(ApiBaseView):
     n_points: int = 0
     source_points: int = 0
     decimated: bool = False
+
+
+class FlightRunResult(ApiBaseView):
+    """Everything a client needs from one simulation run.
+
+    The default job result (summary + trajectory + a starter set of decimated
+    curves) so the vertical slice can render tiles and a plot from a single
+    fetch without re-simulating.
+    """
+
+    model_config = ConfigDict(ser_json_exclude_none=True)
+
+    message: str = "Flight simulated"
+    summary: FlightSummary = Field(default_factory=FlightSummary)
+    trajectory: TrajectoryCurve = Field(default_factory=TrajectoryCurve)
+    curves: list[Curve] = Field(default_factory=list)

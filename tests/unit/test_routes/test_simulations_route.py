@@ -120,13 +120,54 @@ def test_result_conflict_when_not_completed():
 def test_result_returns_payload_when_completed():
     fake = MagicMock()
     fake.get.return_value = JobView(job_id="j1", status=JobStatus.COMPLETED)
-    fake.get_result.return_value = {"apogee": 100.0, "flight_time": 60.0}
+    fake.get_result.return_value = {
+        "summary": {"apogee": 100.0, "flight_time": 60.0},
+        "trajectory": {"t": [0.0, 1.0], "z": [0.0, 100.0]},
+        "curves": [],
+    }
     _override_jobs(fake)
     resp = client.get("/simulations/j1/result")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["apogee"] == 100.0
-    assert body["flight_time"] == 60.0
+    assert body["summary"]["apogee"] == 100.0
+    assert body["trajectory"]["z"] == [0.0, 100.0]
+
+
+def test_submit_stateless_simulation_queues_job():
+    from tests.unit.flight_spec import MINIMAL_FLIGHT_SPEC
+
+    fake = MagicMock()
+    fake.submit.return_value = JobView(job_id="s1", status=JobStatus.QUEUED)
+    _override_jobs(fake)
+    resp = client.post("/simulations", json=MINIMAL_FLIGHT_SPEC)
+    assert resp.status_code == 202
+    assert resp.json()["job_id"] == "s1"
+    fake.submit.assert_called_once()
+
+
+def test_stateless_simulation_end_to_end():
+    """Real 6-DOF flight through the stateless endpoint + job manager + WS."""
+    from tests.unit.flight_spec import MINIMAL_FLIGHT_SPEC
+
+    resp = client.post("/simulations", json=MINIMAL_FLIGHT_SPEC)
+    assert resp.status_code == 202
+    job_id = resp.json()["job_id"]
+
+    # stream to completion over the websocket
+    with client.websocket_connect(f"/simulations/{job_id}/ws") as ws:
+        for _ in range(200):
+            data = ws.receive_json()
+            if data["status"] in ("completed", "failed", "cancelled"):
+                break
+    assert data["status"] == "completed"
+
+    result = client.get(f"/simulations/{job_id}/result")
+    assert result.status_code == 200
+    body = result.json()
+    assert body["summary"]["apogee"] > 1000
+    assert body["trajectory"]["n_points"] > 0
+    curve_names = {c["name"] for c in body["curves"]}
+    assert "altitude" in curve_names
 
 
 def test_websocket_streams_progress_to_completion():
