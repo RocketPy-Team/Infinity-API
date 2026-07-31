@@ -2,9 +2,9 @@ from src.controllers.interface import (
     ControllerBase,
     controller_exception_handler,
 )
-from src.views.motor import MotorSimulation, MotorDrawingGeometryView
-from src.models.motor import MotorModel
-from src.services.motor import MotorService
+from engine.views.motor import MotorSimulation, MotorDrawingGeometryView
+from engine.models.motor import MotorModel
+from engine.services.motor import MotorService
 
 
 class MotorController(ControllerBase):

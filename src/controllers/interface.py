@@ -4,8 +4,9 @@ from pymongo.errors import PyMongoError
 from fastapi import HTTPException, status
 
 from src import logger
-from src.models.interface import ApiBaseModel
-from src.views.interface import ApiBaseView
+from engine.exceptions import EngineValidationError
+from engine.models.interface import ApiBaseModel
+from engine.views.interface import ApiBaseView
 from src.repositories.interface import RepositoryInterface
 
 
@@ -19,6 +20,16 @@ def controller_exception_handler(method):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Operation failed, please try again later",
+            )
+        except EngineValidationError as e:
+            # A builder rejected the spec: surface it as HTTP 422 without
+            # letting the generic handler below turn it into a 500.
+            logger.info(
+                f"{method.__name__}: EngineValidationError: {e.detail}"
+            )
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=e.detail,
             )
         except HTTPException as e:
             raise e from e

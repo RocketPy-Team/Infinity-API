@@ -5,13 +5,13 @@ Motor routes
 from fastapi import APIRouter, Response
 from opentelemetry import trace
 
-from src.views.motor import (
+from engine.views.motor import (
     MotorSimulation,
     MotorCreated,
     MotorRetrieved,
     MotorDrawingGeometryView,
 )
-from src.models.motor import MotorModel
+from engine.models.motor import MotorModel
 from src.dependencies import MotorControllerDep
 
 router = APIRouter(

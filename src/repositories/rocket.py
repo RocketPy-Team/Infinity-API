@@ -1,5 +1,5 @@
 from typing import Optional
-from src.models.rocket import RocketModel
+from engine.models.rocket import RocketModel
 from src.repositories.interface import (
     RepositoryInterface,
     repository_exception_handler,

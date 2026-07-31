@@ -5,12 +5,12 @@ Environment routes
 from fastapi import APIRouter, Response
 from opentelemetry import trace
 
-from src.views.environment import (
+from engine.views.environment import (
     EnvironmentSimulation,
     EnvironmentCreated,
     EnvironmentRetrieved,
 )
-from src.models.environment import EnvironmentModel
+from engine.models.environment import EnvironmentModel
 from src.dependencies import EnvironmentControllerDep
 
 router = APIRouter(

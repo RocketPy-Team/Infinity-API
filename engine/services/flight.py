@@ -21,24 +21,24 @@ from rocketpy.rocket.aero_surface import (
     Tail as RocketPyTail,
 )
 
-from src.services.environment import EnvironmentService
-from src.services.rocket import RocketService
-from src.models.environment import EnvironmentModel
-from src.models.motor import MotorModel, MotorKinds
-from src.models.rocket import RocketModel
-from src.models.flight import FlightModel
-from src.models.sub.aerosurfaces import (
+from engine.services.environment import EnvironmentService
+from engine.services.rocket import RocketService
+from engine.models.environment import EnvironmentModel
+from engine.models.motor import MotorModel, MotorKinds
+from engine.models.rocket import RocketModel
+from engine.models.flight import FlightModel
+from engine.models.sub.aerosurfaces import (
     NoseCone,
     Fins,
     Tail,
     Parachute,
 )
-from src.models.sub.tanks import MotorTank, TankFluids, TankKinds
-from src.views.flight import FlightSimulation
-from src.views.rocket import RocketSimulation
-from src.views.motor import MotorSimulation
-from src.views.environment import EnvironmentSimulation
-from src.utils import collect_attributes
+from engine.models.sub.tanks import MotorTank, TankFluids, TankKinds
+from engine.views.flight import FlightSimulation
+from engine.views.rocket import RocketSimulation
+from engine.views.motor import MotorSimulation
+from engine.views.environment import EnvironmentSimulation
+from engine.serialization import collect_attributes
 
 
 class FlightService:

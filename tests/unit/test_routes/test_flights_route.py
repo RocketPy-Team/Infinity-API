@@ -4,12 +4,12 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from fastapi import HTTPException, status
-from src.models.environment import EnvironmentModel
-from src.models.flight import FlightModel, FlightWithReferencesRequest
-from src.models.rocket import RocketModel
-from src.views.motor import MotorView
-from src.views.rocket import RocketView
-from src.views.flight import (
+from engine.models.environment import EnvironmentModel
+from engine.models.flight import FlightModel, FlightWithReferencesRequest
+from engine.models.rocket import RocketModel
+from engine.views.motor import MotorView
+from engine.views.rocket import RocketView
+from engine.views.flight import (
     FlightCreated,
     FlightImported,
     FlightRetrieved,

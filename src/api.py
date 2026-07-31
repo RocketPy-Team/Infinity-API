@@ -11,8 +11,8 @@ from opentelemetry.instrumentation.requests import RequestsInstrumentor
 from src import logger, parse_error
 from src.mcp.server import build_mcp
 from src.routes import environment, flight, motor, rocket
-from src.utils import RocketPyGZipMiddleware
-
+from src.middleware import RocketPyGZipMiddleware
+from engine.exceptions import EngineValidationError
 
 rest_app = FastAPI(
     title="Infinity API",
@@ -88,6 +88,21 @@ async def validation_exception_handler(
     logger.error("%s: %s", request, exc_str)
     return JSONResponse(
         content=exc_str, status_code=status.HTTP_422_UNPROCESSABLE_ENTITY
+    )
+
+
+# Engine builders raise EngineValidationError (framework-agnostic) when a spec
+# cannot be turned into a valid RocketPy object. Controllers already remap it to
+# HTTP 422; this app-level handler is a safety net for any path that reaches the
+# engine outside a controller (e.g. direct service calls).
+@rest_app.exception_handler(EngineValidationError)
+async def engine_validation_exception_handler(
+    request: Request, exc: EngineValidationError
+):
+    logger.info("%s: EngineValidationError: %s", request, exc.detail)
+    return JSONResponse(
+        content={"detail": exc.detail},
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
     )
 
 

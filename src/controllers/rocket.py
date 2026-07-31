@@ -4,18 +4,18 @@ from src.controllers.interface import (
     ControllerBase,
     controller_exception_handler,
 )
-from src.views.rocket import (
+from engine.views.rocket import (
     RocketSimulation,
     RocketCreated,
     RocketDrawingGeometry,
 )
-from src.models.motor import MotorModel
-from src.models.rocket import (
+from engine.models.motor import MotorModel
+from engine.models.rocket import (
     RocketModel,
     RocketWithMotorReferenceRequest,
 )
 from src.repositories.interface import RepositoryInterface
-from src.services.rocket import RocketService
+from engine.services.rocket import RocketService
 
 
 class RocketController(ControllerBase):

@@ -5,13 +5,13 @@ Rocket routes
 from fastapi import APIRouter, Response
 from opentelemetry import trace
 
-from src.views.rocket import (
+from engine.views.rocket import (
     RocketSimulation,
     RocketCreated,
     RocketRetrieved,
     RocketDrawingGeometry,
 )
-from src.models.rocket import (
+from engine.models.rocket import (
     RocketModel,
     RocketWithMotorReferenceRequest,
 )

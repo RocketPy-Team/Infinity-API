@@ -14,13 +14,13 @@ from rocketpy.rocket.aero_surface import (
 )
 from rocketpy.rocket.aero_surface.generic_surface import GenericSurface
 
-from fastapi import HTTPException, status
+from engine.exceptions import EngineValidationError
 
-from src import logger
-from src.models.rocket import RocketModel, Parachute
-from src.models.sub.aerosurfaces import NoseCone, Tail, Fins
-from src.services.motor import MotorService
-from src.views.rocket import (
+from engine import logger
+from engine.models.rocket import RocketModel, Parachute
+from engine.models.sub.aerosurfaces import NoseCone, Tail, Fins
+from engine.services.motor import MotorService
+from engine.views.rocket import (
     RocketSimulation,
     RocketDrawingGeometry,
     NoseConeGeometry,
@@ -33,8 +33,8 @@ from src.views.rocket import (
     SensorGeometry,
     DrawingBounds,
 )
-from src.views.motor import MotorSimulation
-from src.utils import collect_attributes
+from engine.views.motor import MotorSimulation
+from engine.serialization import collect_attributes
 
 
 class RocketService:
@@ -158,12 +158,9 @@ class RocketService:
         rocket = self._rocket
 
         if not rocket.aerodynamic_surfaces:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=(
-                    "Rocket must have at least one aerodynamic surface "
-                    "before a drawing can be produced."
-                ),
+            raise EngineValidationError(
+                "Rocket must have at least one aerodynamic surface "
+                "before a drawing can be produced."
             )
 
         csys = rocket._csys
@@ -473,10 +470,7 @@ class RocketService:
                 rocket_radius=nose.rocket_radius,
             )
         except ValueError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=str(exc),
-            ) from exc
+            raise EngineValidationError(str(exc)) from exc
 
         rocketpy_nose.position = nose.position
         return rocketpy_nose
@@ -500,9 +494,8 @@ class RocketService:
         """
 
         if fins.rocket_radius is None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Fin definition missing required field 'rocket_radius'",
+            raise EngineValidationError(
+                "Fin definition missing required field 'rocket_radius'"
             )
 
         base_kwargs = {
@@ -533,10 +526,7 @@ class RocketService:
                 **extra_kwargs,
             )
         except (TypeError, ValueError) as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=str(exc),
-            ) from exc
+            raise EngineValidationError(str(exc)) from exc
 
         rocketpy_finset.position = fins.position
         return rocketpy_finset

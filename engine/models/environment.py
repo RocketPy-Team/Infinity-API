@@ -1,7 +1,7 @@
 from datetime import datetime, timezone, timedelta
 from typing import Optional, ClassVar, Self, Literal
 from pydantic import Field
-from src.models.interface import ApiBaseModel
+from engine.models.interface import ApiBaseModel
 
 
 def _default_future_datetime() -> datetime:
@@ -42,13 +42,16 @@ class EnvironmentModel(ApiBaseModel):
 
     @staticmethod
     def CREATED(model_id: str):
-        from src.views.environment import EnvironmentCreated
+        from engine.views.environment import EnvironmentCreated
 
         return EnvironmentCreated(environment_id=model_id)
 
     @staticmethod
     def RETRIEVED(model_instance: type(Self)):
-        from src.views.environment import EnvironmentRetrieved, EnvironmentView
+        from engine.views.environment import (
+            EnvironmentRetrieved,
+            EnvironmentView,
+        )
 
         return EnvironmentRetrieved(
             environment=EnvironmentView(

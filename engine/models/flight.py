@@ -2,9 +2,9 @@ import json
 from typing import Optional, Self, ClassVar, Literal
 
 from pydantic import BaseModel, Field, field_validator
-from src.models.interface import ApiBaseModel
-from src.models.rocket import RocketModel
-from src.models.environment import EnvironmentModel
+from engine.models.interface import ApiBaseModel
+from engine.models.rocket import RocketModel
+from engine.models.environment import EnvironmentModel
 
 
 class FlightModel(ApiBaseModel):
@@ -58,13 +58,13 @@ class FlightModel(ApiBaseModel):
 
     @staticmethod
     def CREATED(model_id: str):
-        from src.views.flight import FlightCreated
+        from engine.views.flight import FlightCreated
 
         return FlightCreated(flight_id=model_id)
 
     @staticmethod
     def RETRIEVED(model_instance: type(Self)):
-        from src.views.flight import FlightRetrieved, FlightView
+        from engine.views.flight import FlightRetrieved, FlightView
 
         return FlightRetrieved(
             flight=FlightView(

@@ -3,8 +3,8 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from fastapi import HTTPException
-from src.models.motor import MotorModel
-from src.views.motor import (
+from engine.models.motor import MotorModel
+from engine.views.motor import (
     MotorCreated,
     MotorRetrieved,
     MotorSimulation,

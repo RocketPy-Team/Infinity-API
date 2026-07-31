@@ -14,15 +14,15 @@ from fastapi import (
 )
 from opentelemetry import trace
 
-from src.views.flight import (
+from engine.views.flight import (
     FlightSimulation,
     FlightCreated,
     FlightRetrieved,
     FlightImported,
 )
-from src.models.environment import EnvironmentModel
-from src.models.flight import FlightModel, FlightWithReferencesRequest
-from src.models.rocket import RocketModel
+from engine.models.environment import EnvironmentModel
+from engine.models.flight import FlightModel, FlightWithReferencesRequest
+from engine.models.rocket import RocketModel
 from src.dependencies import FlightControllerDep
 
 router = APIRouter(

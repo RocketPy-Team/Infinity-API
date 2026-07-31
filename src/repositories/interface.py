@@ -19,7 +19,7 @@ from bson import ObjectId
 
 from src import logger
 from src.secrets import Secrets
-from src.models.interface import ApiBaseModel
+from engine.models.interface import ApiBaseModel
 
 
 def not_implemented(*args, **kwargs):

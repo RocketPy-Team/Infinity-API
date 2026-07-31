@@ -1,5 +1,5 @@
 from typing import Optional
-from src.models.flight import FlightModel
+from engine.models.flight import FlightModel
 from src.repositories.interface import (
     RepositoryInterface,
     repository_exception_handler,

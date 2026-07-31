@@ -3,9 +3,9 @@ from typing import Self
 import dill
 
 from rocketpy.environment.environment import Environment as RocketPyEnvironment
-from src.models.environment import EnvironmentModel
-from src.views.environment import EnvironmentSimulation
-from src.utils import collect_attributes
+from engine.models.environment import EnvironmentModel
+from engine.views.environment import EnvironmentSimulation
+from engine.serialization import collect_attributes
 
 
 class EnvironmentService:

@@ -4,16 +4,16 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from fastapi import HTTPException, status
-from src.models.sub.aerosurfaces import (
+from engine.models.sub.aerosurfaces import (
     Tail,
     RailButtons,
     Parachute,
 )
-from src.models.rocket import (
+from engine.models.rocket import (
     RocketModel,
     RocketWithMotorReferenceRequest,
 )
-from src.views.rocket import (
+from engine.views.rocket import (
     RocketCreated,
     RocketRetrieved,
     RocketSimulation,

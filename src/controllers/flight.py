@@ -4,16 +4,16 @@ from src.controllers.interface import (
     ControllerBase,
     controller_exception_handler,
 )
-from src.views.flight import FlightSimulation, FlightCreated, FlightImported
-from src.models.flight import (
+from engine.views.flight import FlightSimulation, FlightCreated, FlightImported
+from engine.models.flight import (
     FlightModel,
     FlightWithReferencesRequest,
 )
-from src.models.environment import EnvironmentModel
-from src.models.motor import MotorModel
-from src.models.rocket import RocketModel
+from engine.models.environment import EnvironmentModel
+from engine.models.motor import MotorModel
+from engine.models.rocket import RocketModel
 from src.repositories.interface import RepositoryInterface
-from src.services.flight import FlightService
+from engine.services.flight import FlightService
 
 
 class FlightController(ControllerBase):

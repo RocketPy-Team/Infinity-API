@@ -3,8 +3,8 @@ from enum import Enum
 from typing import Optional, Tuple, List, Union, Self, ClassVar, Literal
 from pydantic import model_validator, field_validator
 
-from src.models.interface import ApiBaseModel
-from src.models.sub.tanks import MotorTank
+from engine.models.interface import ApiBaseModel
+from engine.models.sub.tanks import MotorTank
 
 
 class MotorKinds(str, Enum):
@@ -108,13 +108,13 @@ class MotorModel(ApiBaseModel):
 
     @staticmethod
     def CREATED(model_id: str):
-        from src.views.motor import MotorCreated
+        from engine.views.motor import MotorCreated
 
         return MotorCreated(motor_id=model_id)
 
     @staticmethod
     def RETRIEVED(model_instance: type(Self)):
-        from src.views.motor import MotorRetrieved, MotorView
+        from engine.views.motor import MotorRetrieved, MotorView
 
         return MotorRetrieved(
             motor=MotorView(

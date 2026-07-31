@@ -2,9 +2,9 @@ from src.controllers.interface import (
     ControllerBase,
     controller_exception_handler,
 )
-from src.views.environment import EnvironmentSimulation
-from src.models.environment import EnvironmentModel
-from src.services.environment import EnvironmentService
+from engine.views.environment import EnvironmentSimulation
+from engine.models.environment import EnvironmentModel
+from engine.services.environment import EnvironmentService
 
 
 class EnvironmentController(ControllerBase):

@@ -17,18 +17,18 @@ from rocketpy.motors import (
     TankGeometry,
 )
 
-from fastapi import HTTPException, status
+from engine.exceptions import EngineValidationError
 
-from src import logger
-from src.models.sub.tanks import TankKinds
-from src.models.motor import MotorKinds, MotorModel
-from src.views.motor import MotorSimulation, MotorDrawingGeometryView
-from src.views.drawing import (
+from engine import logger
+from engine.models.sub.tanks import TankKinds
+from engine.models.motor import MotorKinds, MotorModel
+from engine.views.motor import MotorSimulation, MotorDrawingGeometryView
+from engine.views.drawing import (
     DrawingBounds,
     MotorDrawingGeometry,
     MotorPatch,
 )
-from src.utils import collect_attributes
+from engine.serialization import collect_attributes
 
 
 # ---------------------------------------------------------------------------
@@ -148,12 +148,9 @@ class MotorService:
                     key for key, value in grain_params.items() if value is None
                 ]
                 if missing:
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                        detail=(
-                            "Solid motor requires grain configuration: missing "
-                            + ', '.join(missing)
-                        ),
+                    raise EngineValidationError(
+                        "Solid motor requires grain configuration: missing "
+                        + ', '.join(missing)
                     )
 
                 optional_params = {}
@@ -266,16 +263,13 @@ class MotorService:
         frame.
 
         Raises:
-            HTTPException 422 if the motor has no drawable patches.
+            EngineValidationError if the motor has no drawable patches.
         """
         motor_geometry, _nozzle_position = self.build_drawing_geometry(
             motor_position=motor_position, parent_csys=parent_csys
         )
         if motor_geometry is None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Motor has no drawable geometry.",
-            )
+            raise EngineValidationError("Motor has no drawable geometry.")
         # Fall back to the nozzle radius when the motor has no drawable
         # patches (e.g. EmptyMotor) so the bounds aren't a zero-height
         # line. Every real rocketpy motor class exposes nozzle_radius.

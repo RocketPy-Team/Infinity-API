@@ -1,5 +1,5 @@
 from typing import Optional
-from src.models.environment import EnvironmentModel
+from engine.models.environment import EnvironmentModel
 from src.repositories.interface import (
     RepositoryInterface,
     repository_exception_handler,

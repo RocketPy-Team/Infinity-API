@@ -1,8 +1,8 @@
 from typing import Optional, Any
 from pydantic import ConfigDict
-from src.views.interface import ApiBaseView
-from src.views.drawing import DrawingBounds, MotorDrawingGeometry
-from src.models.motor import MotorModel
+from engine.views.interface import ApiBaseView
+from engine.views.drawing import DrawingBounds, MotorDrawingGeometry
+from engine.models.motor import MotorModel
 
 
 class MotorSimulation(ApiBaseView):

@@ -1,5 +1,5 @@
 from typing import Optional
-from src.models.motor import MotorModel
+from engine.models.motor import MotorModel
 from src.repositories.interface import (
     RepositoryInterface,
     repository_exception_handler,

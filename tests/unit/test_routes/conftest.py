@@ -1,11 +1,11 @@
 import json
 import pytest
 
-from src.models.rocket import RocketModel
-from src.models.sub.tanks import MotorTank, TankFluids, TankKinds
-from src.models.motor import MotorModel
-from src.models.environment import EnvironmentModel
-from src.models.sub.aerosurfaces import Fins, NoseCone
+from engine.models.rocket import RocketModel
+from engine.models.sub.tanks import MotorTank, TankFluids, TankKinds
+from engine.models.motor import MotorModel
+from engine.models.environment import EnvironmentModel
+from engine.models.sub.aerosurfaces import Fins, NoseCone
 
 
 @pytest.fixture
