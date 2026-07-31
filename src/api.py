@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
@@ -40,6 +42,22 @@ RequestsInstrumentor().instrument()
 
 # Compress responses above 1KB
 rest_app.add_middleware(RocketPyGZipMiddleware, minimum_size=1000)
+
+# Desktop-sidecar CORS: the packaged Tauri app serves its UI from a `tauri://`
+# origin and calls this API cross-origin on the loopback port, so it needs CORS.
+# Gated on SIDECAR_MODE and OFF by default — the hosted, multi-tenant deployment
+# must NOT enable permissive CORS (same single-user localhost caveat as the
+# Python console kernel). The Tauri shell sets SIDECAR_MODE=1 when it spawns the
+# bundled sidecar.
+if os.getenv("SIDECAR_MODE") == "1":
+    from fastapi.middleware.cors import CORSMiddleware
+
+    rest_app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 
 def custom_openapi():
