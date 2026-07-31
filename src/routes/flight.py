@@ -225,6 +225,49 @@ async def import_flight_from_rpy(
         return await controller.import_flight_from_rpy(content)
 
 
+@router.post(
+    "/decompose",
+    responses={
+        200: {"description": "Composed FlightModel spec parsed from .rpy"},
+        413: {"description": "Uploaded .rpy file exceeds size limit"},
+        422: {"description": "Invalid .rpy file"},
+    },
+)
+async def decompose_flight_rpy(
+    file: UploadFile = File(...),
+) -> FlightModel:
+    """
+    Decompose an uploaded ``.rpy`` file into a composed ``FlightModel``
+    spec — stateless, no database (the desktop-sidecar / import path).
+
+    Mirrors ``POST /flights/upload`` but instead of persisting the four
+    constituent objects and returning their IDs, it returns the single
+    by-value ``FlightModel`` the GUI edits directly, so a project can
+    ingest a ``.rpy`` without a backing store.
+
+    ## Args
+    ``` file: .rpy JSON upload ```
+    """
+    from engine.services.flight import FlightService
+
+    with tracer.start_as_current_span("decompose_flight_rpy"):
+        content = await file.read(MAX_RPY_UPLOAD_BYTES + 1)
+        if len(content) > MAX_RPY_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Uploaded .rpy file exceeds 10 MB limit.",
+            )
+        try:
+            service = FlightService.from_rpy(content)
+            _, _, _, flight_model = service.extract_models()
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Invalid .rpy file: {exc}",
+            ) from exc
+        return flight_model
+
+
 @router.get(
     "/{flight_id}/notebook",
     responses={

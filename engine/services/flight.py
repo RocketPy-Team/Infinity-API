@@ -1,5 +1,6 @@
 import json
-from typing import Self, Tuple
+from datetime import datetime, timezone
+from typing import Optional, Self, Tuple
 
 import numpy as np
 
@@ -144,13 +145,34 @@ class FlightService:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _extract_environment(env) -> EnvironmentModel:
+    def _coerce_date(date) -> Optional[datetime]:
+        """Normalize a RocketPy ``env.date`` into a datetime (or None).
+
+        RocketPy stores the launch date as a ``(year, month, day, hour)``
+        tuple in UTC, but :class:`EnvironmentModel` expects a datetime. A
+        round-tripped ``.rpy`` therefore yields a list here; pass real
+        datetimes through untouched.
+        """
+        if date is None or isinstance(date, datetime):
+            return date
+        if isinstance(date, (tuple, list)) and date:
+            parts = [int(p) for p in date[:5]]
+            year, month, day = parts[0], parts[1], parts[2]
+            hour = parts[3] if len(parts) > 3 else 0
+            minute = parts[4] if len(parts) > 4 else 0
+            return datetime(
+                year, month, day, hour, minute, tzinfo=timezone.utc
+            )
+        return None
+
+    @classmethod
+    def _extract_environment(cls, env) -> EnvironmentModel:
         return EnvironmentModel(
             latitude=env.latitude,
             longitude=env.longitude,
             elevation=env.elevation,
             atmospheric_model_type=env.atmospheric_model_type,
-            date=env.date,
+            date=cls._coerce_date(env.date),
         )
 
     @staticmethod
@@ -311,19 +333,29 @@ class FlightService:
                 return [(0, 0)]
 
     @staticmethod
+    def _axial(value) -> float:
+        """Reduce a RocketPy position to its axial (z) component as a float.
+
+        Surface/motor positions round-trip out of a ``.rpy`` as RocketPy
+        ``Vector`` objects (and are Vectors on live rockets too), while a
+        freshly built model may carry a plain scalar or a 3-tuple. Normalize
+        all of them to the single axial coordinate the API models store.
+        """
+        z = getattr(value, "z", None)
+        if z is not None:
+            return float(z)
+        if isinstance(value, (tuple, list)) and len(value) >= 3:
+            return float(value[2])
+        return float(value)
+
+    @staticmethod
     def _extract_rocket(rocket, motor_model: MotorModel) -> RocketModel:
         nose = None
         fins_list: list[Fins] = []
         tail = None
 
         for surface, position in rocket.aerodynamic_surfaces:
-            match position:
-                case (_, _, z):
-                    pos_z = z
-                case [_, _, z]:
-                    pos_z = z
-                case _:
-                    pos_z = position
+            pos_z = FlightService._axial(position)
 
             match surface:
                 case RocketPyNoseCone():
@@ -410,8 +442,10 @@ class FlightService:
             motor=motor_model,
             radius=rocket.radius,
             mass=rocket.mass,
-            motor_position=rocket.motor_position,
-            center_of_mass_without_motor=(rocket.center_of_mass_without_motor),
+            motor_position=FlightService._axial(rocket.motor_position),
+            center_of_mass_without_motor=FlightService._axial(
+                rocket.center_of_mass_without_motor
+            ),
             inertia=inertia,
             power_off_drag=FlightService._drag_to_list(rocket.power_off_drag),
             power_on_drag=FlightService._drag_to_list(rocket.power_on_drag),
@@ -442,12 +476,17 @@ class FlightService:
                 "max_time",
                 "max_time_step",
                 "min_time_step",
-                "rtol",
-                "atol",
                 "verbose",
             )
             if (val := getattr(flight, attr, None)) is not None
         }
+        # rtol/atol may be a scalar OR a per-state list of 13 tolerances in
+        # RocketPy; the flat model only carries a scalar, so keep scalars and
+        # fall back to the model default for the (uncommon) vector form.
+        for attr in ("rtol", "atol"):
+            val = getattr(flight, attr, None)
+            if isinstance(val, (int, float)):
+                optional[attr] = val
 
         return FlightModel(
             environment=env,

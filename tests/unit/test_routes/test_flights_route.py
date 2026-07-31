@@ -704,6 +704,58 @@ def test_import_flight_from_rpy_payload_too_large(
     mock_controller_instance.import_flight_from_rpy.assert_not_called()
 
 
+# --- Stateless .rpy decompose (desktop-sidecar import path) ---
+
+
+def test_decompose_flight_rpy_roundtrip():
+    """Real round-trip: FlightModel -> .rpy -> POST /decompose -> FlightModel.
+
+    Stateless — no controller, no database. Exercises the same engine path
+    the desktop sidecar uses to import a .rpy into an editable project.
+    """
+    from engine.services.flight import FlightService
+    from tests.unit.flight_spec import MINIMAL_FLIGHT_SPEC
+
+    model = FlightModel(**MINIMAL_FLIGHT_SPEC)
+    rpy_bytes = FlightService.from_flight_model(model).get_flight_rpy()
+
+    response = client.post(
+        '/flights/decompose',
+        files={'file': ('flight.rpy', rpy_bytes, 'application/json')},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    # Round-trips back into an editable, composed FlightModel spec.
+    assert body['rail_length'] == pytest.approx(model.rail_length)
+    assert 'rocket' in body and 'environment' in body
+    assert body['rocket']['motor']['motor_kind'] == (
+        model.rocket.motor.motor_kind
+    )
+    # And the returned spec re-validates against the schema.
+    FlightModel(**body)
+
+
+def test_decompose_flight_rpy_invalid():
+    response = client.post(
+        '/flights/decompose',
+        files={'file': ('bad.rpy', b'not json at all', 'application/json')},
+    )
+    assert response.status_code == 422
+    assert 'Invalid .rpy file' in response.json()['detail']
+
+
+def test_decompose_flight_rpy_payload_too_large():
+    oversized = b'a' * (10 * 1024 * 1024 + 1)
+    response = client.post(
+        '/flights/decompose',
+        files={'file': ('large.rpy', oversized, 'application/json')},
+    )
+    assert response.status_code == 413
+    assert response.json() == {
+        'detail': 'Uploaded .rpy file exceeds 10 MB limit.'
+    }
+
+
 # --- Issue #57: Export flight as notebook ---
 
 
