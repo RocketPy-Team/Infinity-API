@@ -21,8 +21,12 @@ from fastapi import (
 from opentelemetry import trace
 
 from engine.jobs import JobStatus, JobSubmitted, JobView, spec_hash
-from engine.jobs.runner import run_flight_simulation
+from engine.jobs.runner import (
+    run_flight_simulation,
+    run_monte_carlo_dispersion,
+)
 from engine.models.flight import FlightModel
+from engine.views.montecarlo import MonteCarloRequest, MonteCarloResult
 from engine.views.summary import FlightRunResult
 from src.dependencies import (
     FlightControllerDep,
@@ -97,6 +101,63 @@ async def submit_flight_simulation(
         return JobSubmitted(
             job_id=view.job_id, status=view.status, cached=view.cached
         )
+
+
+@router.post("/monte-carlo", status_code=202)
+async def submit_monte_carlo(
+    request: MonteCarloRequest,
+    jobs: JobManagerDep,
+) -> JobSubmitted:
+    """
+    Submit a stateless Monte Carlo dispersion study in a worker process.
+
+    Perturbs a curated set of parameters (rail inclination/heading, dry mass,
+    drag) by the requested sigmas and runs ``config.iterations`` flights. Reuse
+    the shared job surface to observe it: poll ``GET /simulations/{job_id}`` or
+    stream ``WS /simulations/{job_id}/ws``; fetch the dispersion payload from
+    ``GET /monte-carlo/{job_id}/result``.
+
+    ## Args
+    ``` request: { flight: models.Flight, config: MonteCarloConfig } ```
+    """
+    with tracer.start_as_current_span("submit_monte_carlo"):
+        spec = request.flight.model_dump(mode="json")
+        config = request.config.model_dump(mode="json")
+        view = jobs.submit(
+            run_monte_carlo_dispersion,
+            args=(spec, config),
+            hash_key=spec_hash({"mc": spec, "cfg": config}),
+        )
+        return JobSubmitted(
+            job_id=view.job_id, status=view.status, cached=view.cached
+        )
+
+
+@router.get("/monte-carlo/{job_id}/result")
+async def get_monte_carlo_result(
+    job_id: str,
+    jobs: JobManagerDep,
+) -> MonteCarloResult:
+    """
+    Fetch a completed Monte Carlo dispersion result (samples + statistics +
+    landing ellipse + sensitivity).
+
+    Returns 404 if the job is unknown and 409 if it exists but has not
+    completed.
+    """
+    with tracer.start_as_current_span("get_monte_carlo_result"):
+        view = jobs.get(job_id)
+        if view is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Monte Carlo job not found",
+            )
+        if view.status is not JobStatus.COMPLETED:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Result not available; job is {view.status.value}",
+            )
+        return MonteCarloResult(**jobs.get_result(job_id))
 
 
 @router.get("/simulations/{job_id}")

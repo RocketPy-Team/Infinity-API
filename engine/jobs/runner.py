@@ -56,6 +56,97 @@ def run_flight_simulation(spec: dict, *, report: Callable) -> dict:
     return result
 
 
+def run_monte_carlo_dispersion(
+    spec: dict, config: dict, *, report: Callable
+) -> dict:
+    """Run a stochastic dispersion study over ``config['iterations']`` flights.
+
+    A stateless, in-memory alternative to RocketPy's file-backed ``MonteCarlo``
+    (which requires ``.inputs/.outputs/.errors.txt`` on disk and a Stochastic*
+    object graph): here we perturb a curated set of parameters, run each 6-DOF
+    flight, and collect finite, JSON-safe samples so the result streams over the
+    normal job/WebSocket machinery. Only fully-successful iterations (all hero
+    outputs present) are recorded, keeping every sample array parallel and
+    finite; the rest are counted as ``failed``.
+    """
+    report(0.02, "loading", "Preparing dispersion")
+    import numpy as np
+
+    from engine.models.flight import FlightModel
+    from engine.services import montecarlo as mc
+    from engine.services.flight import FlightService
+    from engine.views.montecarlo import MonteCarloResult, Series
+
+    n = int(config.get("iterations", 30))
+    seed = config.get("seed")
+    rng = np.random.default_rng(seed)
+
+    FlightModel(**spec)  # validate the nominal spec once, fail fast
+
+    inputs: dict[str, list[float]] = {k: [] for k in mc.INPUT_KEYS}
+    outputs: dict[str, list[float]] = {k: [] for k in mc.OUTPUT_KEYS}
+    completed = 0
+    failed = 0
+
+    for i in range(n):
+        pspec, recorded = mc.perturb(spec, config, rng)
+        try:
+            model = FlightModel(**pspec)
+            summary = FlightService.from_flight_model(
+                model
+            ).get_flight_summary()
+            hero = {
+                "apogee": summary.apogee,
+                "x_impact": summary.x_impact,
+                "y_impact": summary.y_impact,
+                "max_speed": summary.max_speed,
+                "flight_time": summary.flight_time,
+            }
+            if any(v is None for v in hero.values()):
+                failed += 1
+            else:
+                for k in mc.INPUT_KEYS:
+                    inputs[k].append(float(recorded[k]))
+                outputs["apogee"].append(float(hero["apogee"]))
+                outputs["x_impact"].append(float(hero["x_impact"]))
+                outputs["y_impact"].append(float(hero["y_impact"]))
+                outputs["landing_distance"].append(
+                    float(np.hypot(hero["x_impact"], hero["y_impact"]))
+                )
+                outputs["max_speed"].append(float(hero["max_speed"]))
+                outputs["flight_time"].append(float(hero["flight_time"]))
+                completed += 1
+        except Exception:  # noqa: BLE001 - a bad draw shouldn't kill the study
+            failed += 1
+        report(
+            0.02 + (i + 1) / n * 0.95,
+            "dispersing",
+            f"iteration {i + 1}/{n} · {completed} ok, {failed} failed",
+        )
+
+    report(0.98, "summarizing", "Computing statistics")
+    stats, ellipse, sens = mc.summarize(inputs, outputs)
+    result = MonteCarloResult(
+        iterations=n,
+        completed=completed,
+        failed=failed,
+        seed=seed,
+        inputs=[
+            Series(name=k, label=mc.META[k][0], unit=mc.META[k][1], values=v)
+            for k, v in inputs.items()
+        ],
+        outputs=[
+            Series(name=k, label=mc.META[k][0], unit=mc.META[k][1], values=v)
+            for k, v in outputs.items()
+        ],
+        stats=stats,
+        landing_ellipse=ellipse,
+        sensitivity=sens,
+    ).model_dump(mode="json")
+    report(1.0, "done", None)
+    return result
+
+
 def dummy_flight_job(
     steps: int = 5,
     delay: float = 0.02,

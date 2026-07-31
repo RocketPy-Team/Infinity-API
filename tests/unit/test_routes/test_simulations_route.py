@@ -180,6 +180,82 @@ def test_stateless_simulation_end_to_end():
     assert abs(norm - 1.0) < 1e-3
 
 
+def test_submit_monte_carlo_queues_job():
+    from tests.unit.flight_spec import MINIMAL_FLIGHT_SPEC
+
+    fake = MagicMock()
+    fake.submit.return_value = JobView(job_id="mc1", status=JobStatus.QUEUED)
+    _override_jobs(fake)
+    resp = client.post(
+        "/monte-carlo",
+        json={"flight": MINIMAL_FLIGHT_SPEC, "config": {"iterations": 8}},
+    )
+    assert resp.status_code == 202
+    assert resp.json()["job_id"] == "mc1"
+    fake.submit.assert_called_once()
+
+
+def test_monte_carlo_result_conflict_when_not_completed():
+    fake = MagicMock()
+    fake.get.return_value = JobView(job_id="mc1", status=JobStatus.RUNNING)
+    _override_jobs(fake)
+    resp = client.get("/monte-carlo/mc1/result")
+    assert resp.status_code == 409
+
+
+def test_monte_carlo_result_not_found():
+    fake = MagicMock()
+    fake.get.return_value = None
+    _override_jobs(fake)
+    assert client.get("/monte-carlo/nope/result").status_code == 404
+
+
+def test_monte_carlo_end_to_end():
+    """Real dispersion study through the stateless endpoint + job + WS."""
+    from tests.unit.flight_spec import MINIMAL_FLIGHT_SPEC
+
+    resp = client.post(
+        "/monte-carlo",
+        json={
+            "flight": MINIMAL_FLIGHT_SPEC,
+            "config": {"iterations": 4, "seed": 1},
+        },
+    )
+    assert resp.status_code == 202
+    job_id = resp.json()["job_id"]
+
+    with client.websocket_connect(f"/simulations/{job_id}/ws") as ws:
+        for _ in range(400):
+            data = ws.receive_json()
+            if data["status"] in ("completed", "failed", "cancelled"):
+                break
+    assert data["status"] == "completed"
+
+    result = client.get(f"/monte-carlo/{job_id}/result")
+    assert result.status_code == 200
+    body = result.json()
+    assert body["iterations"] == 4
+    assert body["completed"] + body["failed"] == 4
+    assert body["seed"] == 1
+    # Sample arrays are parallel and as long as the completed count.
+    apogee = next(s for s in body["outputs"] if s["name"] == "apogee")
+    assert len(apogee["values"]) == body["completed"]
+    assert all(isinstance(v, (int, float)) for v in apogee["values"])
+    # Stats cover every output; sensitivity has a row per (input, target).
+    assert {s["name"] for s in body["stats"]} == {
+        "apogee",
+        "x_impact",
+        "y_impact",
+        "landing_distance",
+        "max_speed",
+        "flight_time",
+    }
+    assert len(body["sensitivity"]) == 4 * 2
+    if body["completed"] >= 3:
+        assert body["landing_ellipse"] is not None
+        assert len(body["landing_ellipse"]["rings"]) == 3
+
+
 def test_websocket_streams_progress_to_completion():
     # Use the real singleton manager (the WS route reads it directly) and
     # drive it with the fast dummy job for a genuine end-to-end stream.
