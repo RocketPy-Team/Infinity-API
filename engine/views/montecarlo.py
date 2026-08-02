@@ -12,7 +12,7 @@ and driven over the existing job/WebSocket machinery (no files, no database).
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -59,6 +59,22 @@ class Series(BaseModel):
     label: str
     unit: Optional[str] = None
     values: list[float] = Field(default_factory=list)
+
+
+class IterationRecord(BaseModel):
+    """One dispersion iteration, row-shaped: realized inputs and its outcome.
+
+    The columnar ``Series`` vectors stay the chart-friendly view (successful
+    iterations only, parallel arrays); these records additionally cover the
+    failed draws — inputs are always present (the perturbation happens before
+    the simulation), ``outputs`` is empty and ``error`` set when it failed.
+    """
+
+    index: int
+    status: Literal["ok", "failed"]
+    inputs: dict[str, float] = Field(default_factory=dict)
+    outputs: dict[str, float] = Field(default_factory=dict)
+    error: Optional[str] = None
 
 
 class Stat(BaseModel):
@@ -116,3 +132,5 @@ class MonteCarloResult(ApiBaseView):
     stats: list[Stat] = Field(default_factory=list)
     landing_ellipse: Optional[LandingEllipse] = None
     sensitivity: list[Sensitivity] = Field(default_factory=list)
+    # Default-valued so pre-upgrade cached job results still validate.
+    samples: list[IterationRecord] = Field(default_factory=list)

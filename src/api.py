@@ -16,6 +16,7 @@ from src.routes import (
     console,
     environment,
     flight,
+    health,
     motor,
     rocket,
     simulations,
@@ -37,6 +38,7 @@ rest_app.include_router(motor.router)
 rest_app.include_router(rocket.router)
 rest_app.include_router(simulations.router)
 rest_app.include_router(console.router)
+rest_app.include_router(health.router)
 
 RequestsInstrumentor().instrument()
 
@@ -65,7 +67,7 @@ def custom_openapi():
         return rest_app.openapi_schema
     openapi_schema = get_openapi(
         title="RocketPy Infinity-API",
-        version="3.0.0",
+        version=health.API_VERSION,
         description=(
             "<p style='font-size: 18px;'>RocketPy Infinity-API is a RESTful Open API for RocketPy, a rocket flight simulator.</p>"
             "<br/>"
@@ -96,14 +98,6 @@ rest_app.openapi = custom_openapi
 async def main_page():
     """Redirect to API docs."""
     return RedirectResponse(url="/redoc")
-
-
-# Additional routes
-@rest_app.get(
-    "/health", status_code=status.HTTP_200_OK, include_in_schema=False
-)
-async def __perform_healthcheck():
-    return {"health": "Everything OK!"}
 
 
 # Global exception handler

@@ -80,16 +80,25 @@ def run_monte_carlo_dispersion(
     from engine.models.flight import FlightModel
     from engine.services import montecarlo as mc
     from engine.services.flight import FlightService
-    from engine.views.montecarlo import MonteCarloResult, Series
+    from engine.views.montecarlo import (
+        IterationRecord,
+        MonteCarloResult,
+        Series,
+    )
 
     n = int(config.get("iterations", 30))
     seed = config.get("seed")
+    if seed is None:
+        # Materialize a concrete seed so every run is reproducible: the seed
+        # rides back on the result instead of being lost as null.
+        seed = int(np.random.SeedSequence().entropy % (2**31))
     rng = np.random.default_rng(seed)
 
     FlightModel(**spec)  # validate the nominal spec once, fail fast
 
     inputs: dict[str, list[float]] = {k: [] for k in mc.INPUT_KEYS}
     outputs: dict[str, list[float]] = {k: [] for k in mc.OUTPUT_KEYS}
+    records: list[dict] = []
     completed = 0
     failed = 0
 
@@ -107,21 +116,30 @@ def run_monte_carlo_dispersion(
                 "max_speed": summary.max_speed,
                 "flight_time": summary.flight_time,
             }
-            if any(v is None for v in hero.values()):
+            missing = sorted(k for k, v in hero.items() if v is None)
+            if missing:
+                records.append(
+                    mc.iteration_record(
+                        i, recorded, error=f"missing outputs: {missing}"
+                    )
+                )
                 failed += 1
             else:
+                rec = mc.iteration_record(i, recorded, hero=hero)
+                records.append(rec)
                 for k in mc.INPUT_KEYS:
-                    inputs[k].append(float(recorded[k]))
-                outputs["apogee"].append(float(hero["apogee"]))
-                outputs["x_impact"].append(float(hero["x_impact"]))
-                outputs["y_impact"].append(float(hero["y_impact"]))
-                outputs["landing_distance"].append(
-                    float(np.hypot(hero["x_impact"], hero["y_impact"]))
-                )
-                outputs["max_speed"].append(float(hero["max_speed"]))
-                outputs["flight_time"].append(float(hero["flight_time"]))
+                    inputs[k].append(rec["inputs"][k])
+                for k in mc.OUTPUT_KEYS:
+                    outputs[k].append(rec["outputs"][k])
                 completed += 1
-        except Exception:  # noqa: BLE001 - a bad draw shouldn't kill the study
+        except (
+            Exception
+        ) as exc:  # noqa: BLE001 - a bad draw shouldn't kill the study
+            records.append(
+                mc.iteration_record(
+                    i, recorded, error=f"{type(exc).__name__}: {exc}"
+                )
+            )
             failed += 1
         report(
             0.02 + (i + 1) / n * 0.95,
@@ -147,6 +165,7 @@ def run_monte_carlo_dispersion(
         stats=stats,
         landing_ellipse=ellipse,
         sensitivity=sens,
+        samples=[IterationRecord(**r) for r in records],
     ).model_dump(mode="json")
     report(1.0, "done", None)
     return result

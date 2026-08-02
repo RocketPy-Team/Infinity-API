@@ -88,6 +88,35 @@ def perturb(spec: dict, config: dict, rng) -> tuple[dict, dict]:
     return s, recorded
 
 
+def iteration_record(
+    index: int,
+    recorded: dict,
+    hero: Optional[dict] = None,
+    error: Optional[str] = None,
+) -> dict:
+    """Row-shaped record of one dispersion iteration (JSON-safe dict).
+
+    Pass the complete hero-output dict for a success (``landing_distance`` is
+    derived here, the single place that formula lives), or ``error`` for a
+    failed draw. Inputs are always recorded — perturbation precedes the
+    simulation, so they exist even when the flight blew up.
+    """
+    rec = {
+        "index": index,
+        "status": "ok" if error is None else "failed",
+        "inputs": {k: float(recorded[k]) for k in INPUT_KEYS if k in recorded},
+        "outputs": {},
+        "error": error,
+    }
+    if error is None and hero is not None:
+        out = {k: float(v) for k, v in hero.items()}
+        out["landing_distance"] = float(
+            np.hypot(out["x_impact"], out["y_impact"])
+        )
+        rec["outputs"] = out
+    return rec
+
+
 def _stat(name: str, values: list[float]) -> Stat:
     a = np.asarray(values, dtype=float)
     label, unit = META.get(name, (name, None))

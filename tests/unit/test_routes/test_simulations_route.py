@@ -258,6 +258,21 @@ def test_monte_carlo_end_to_end():
     if body["completed"] >= 3:
         assert body["landing_ellipse"] is not None
         assert len(body["landing_ellipse"]["rings"]) == 3
+    # Row-shaped per-iteration records cover EVERY draw, failures included.
+    samples = body["samples"]
+    assert [r["index"] for r in samples] == list(range(4))
+    assert sum(r["status"] == "ok" for r in samples) == body["completed"]
+    for rec in samples:
+        assert set(rec["inputs"]) == {
+            "inclination",
+            "heading",
+            "mass",
+            "drag_mult",
+        }
+        if rec["status"] == "ok":
+            assert set(rec["outputs"]) == {s["name"] for s in body["outputs"]}
+        else:
+            assert rec["outputs"] == {} and rec["error"]
 
 
 def test_websocket_streams_progress_to_completion():

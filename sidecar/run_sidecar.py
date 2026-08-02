@@ -32,6 +32,7 @@ def build_sidecar_app():
         console,
         environment,
         flight,
+        health,
         motor,
         rocket,
         simulations,
@@ -56,12 +57,9 @@ def build_sidecar_app():
         rocket.router,
         simulations.router,
         console.router,
+        health.router,
     ):
         app.include_router(router)
-
-    @app.get("/health", include_in_schema=False)
-    async def health():
-        return {"health": "ok"}
 
     return app
 
