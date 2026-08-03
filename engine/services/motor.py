@@ -9,6 +9,7 @@ from rocketpy.motors.liquid_motor import LiquidMotor
 from rocketpy.motors.hybrid_motor import HybridMotor
 from rocketpy.motors import (
     EmptyMotor,
+    Fluid,
     GenericMotor,
     LevelBasedTank,
     MassBasedTank,
@@ -124,9 +125,15 @@ class MotorService:
             case MotorKinds.LIQUID:
                 rocketpy_motor = LiquidMotor(**motor_core)
             case MotorKinds.HYBRID:
+                hybrid_optional = {}
+                if motor.throat_radius is not None:
+                    # Same None-guard as the SOLID branch: an absent throat
+                    # radius must fall back to RocketPy's default, not reach
+                    # SolidMotor as None (pi * None**2 TypeError).
+                    hybrid_optional["throat_radius"] = motor.throat_radius
                 rocketpy_motor = HybridMotor(
                     **motor_core,
-                    throat_radius=motor.throat_radius,
+                    **hybrid_optional,
                     grain_number=motor.grain_number,
                     grain_density=motor.grain_density,
                     grain_outer_radius=motor.grain_outer_radius,
@@ -176,14 +183,25 @@ class MotorService:
 
         if motor.motor_kind not in (MotorKinds.SOLID, MotorKinds.GENERIC):
             for tank in motor.tanks or []:
+                # dict() would silently collapse duplicate segment ranges,
+                # dropping geometry the user thinks is there — reject instead.
+                if len(dict(tank.geometry)) != len(tank.geometry):
+                    raise EngineValidationError(
+                        f"Tank '{tank.name}' has duplicate geometry segment"
+                        " ranges; each [x0, x1] range must be unique."
+                    )
                 tank_core = {
                     "name": tank.name,
                     "geometry": TankGeometry(
                         geometry_dict=dict(tank.geometry)
                     ),
                     "flux_time": tank.flux_time,
-                    "gas": tank.gas,
-                    "liquid": tank.liquid,
+                    # RocketPy needs live Fluid objects — passing the pydantic
+                    # TankFluids through crashes on the first density lookup.
+                    "gas": Fluid(name=tank.gas.name, density=tank.gas.density),
+                    "liquid": Fluid(
+                        name=tank.liquid.name, density=tank.liquid.density
+                    ),
                     "discretize": tank.discretize,
                 }
 

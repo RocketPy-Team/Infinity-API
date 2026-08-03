@@ -25,9 +25,11 @@ import os
 
 def build_sidecar_app():
     """Assemble the stateless sidecar app (no MCP mount, no Mongo)."""
-    from fastapi import FastAPI
+    from fastapi import FastAPI, Request, status
     from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.responses import JSONResponse
 
+    from engine.exceptions import EngineValidationError
     from src.routes import (
         console,
         environment,
@@ -60,6 +62,18 @@ def build_sidecar_app():
         health.router,
     ):
         app.include_router(router)
+
+    # Same EngineValidationError -> 422 mapping the hosted rest_app has
+    # (src/api.py): the stateless routes raise it directly, and on a bare
+    # FastAPI it would surface as a 500.
+    @app.exception_handler(EngineValidationError)
+    async def _engine_validation_handler(
+        request: Request, exc: EngineValidationError
+    ):
+        return JSONResponse(
+            content={"detail": exc.detail},
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        )
 
     return app
 

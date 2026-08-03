@@ -16,7 +16,9 @@ from engine.models.rocket import (
     RocketModel,
     RocketWithMotorReferenceRequest,
 )
+from engine.exceptions import EngineValidationError
 from engine.services.rocket import RocketService
+from src import logger
 from src.dependencies import RocketControllerDep
 
 router = APIRouter(
@@ -199,7 +201,24 @@ async def post_rocket_drawing_geometry(
     ``` rocket: models.Rocket JSON ```
     """
     with tracer.start_as_current_span("post_rocket_drawing_geometry"):
-        return RocketService.from_rocket_model(rocket).get_drawing_geometry()
+        try:
+            return RocketService.from_rocket_model(
+                rocket
+            ).get_drawing_geometry()
+        except EngineValidationError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            # Live-preview endpoint, hit on every editor keystroke: a mid-edit
+            # spec RocketPy cannot build yet is EXPECTED — report it as a
+            # validation problem (422), never a 500. Log it first so a genuine
+            # server-side regression is not silently reclassified.
+            logger.info(
+                "drawing-geometry preview rejected an unbuildable rocket",
+                exc_info=exc,
+            )
+            raise EngineValidationError(
+                f"Rocket cannot be drawn yet: {type(exc).__name__}: {exc}"
+            ) from exc
 
 
 @router.get("/{rocket_id}/drawing-geometry")
