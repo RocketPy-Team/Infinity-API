@@ -31,6 +31,7 @@ def build_sidecar_app():
 
     from engine.exceptions import EngineValidationError
     from src.routes import (
+        cases,
         console,
         environment,
         flight,
@@ -58,6 +59,7 @@ def build_sidecar_app():
         motor.router,
         rocket.router,
         simulations.router,
+        cases.router,
         console.router,
         health.router,
     ):

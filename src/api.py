@@ -13,6 +13,7 @@ from opentelemetry.instrumentation.requests import RequestsInstrumentor
 from src import logger, parse_error
 from src.mcp.server import build_mcp
 from src.routes import (
+    cases,
     console,
     environment,
     flight,
@@ -37,6 +38,7 @@ rest_app.include_router(environment.router)
 rest_app.include_router(motor.router)
 rest_app.include_router(rocket.router)
 rest_app.include_router(simulations.router)
+rest_app.include_router(cases.router)
 rest_app.include_router(console.router)
 rest_app.include_router(health.router)
 

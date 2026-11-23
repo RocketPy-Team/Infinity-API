@@ -12,38 +12,20 @@ number alone does not identify it: the commit does.
 
 from __future__ import annotations
 
-import json
-from importlib import metadata
 from typing import Literal, Optional
 
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-API_VERSION = "3.1.0"
+# Re-exported: the health tests and the app read them from here.
+from engine.rocketpy_info import (  # noqa: F401
+    ROCKETPY_COMMIT,
+    ROCKETPY_VERSION,
+)
+
+API_VERSION = "3.2.0"
 
 router = APIRouter(tags=["HEALTH"])
-
-
-def _rocketpy_installed() -> tuple[str, Optional[str]]:
-    """Version and, when installed from a repository, commit of RocketPy.
-
-    pip records where a package came from in ``direct_url.json`` (PEP 610);
-    a release from an index has no such record, and then the commit is None.
-    """
-    try:
-        dist = metadata.distribution("rocketpy")
-    except metadata.PackageNotFoundError:
-        return "unknown", None
-    commit = None
-    try:
-        origin = json.loads(dist.read_text("direct_url.json") or "{}")
-        commit = (origin.get("vcs_info") or {}).get("commit_id")
-    except (ValueError, TypeError):
-        commit = None
-    return dist.version, commit
-
-
-ROCKETPY_VERSION, ROCKETPY_COMMIT = _rocketpy_installed()
 
 
 class HealthCheck(BaseModel):

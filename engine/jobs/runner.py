@@ -198,3 +198,65 @@ def _import_rocketpy_only(*, report: Callable) -> dict:
 
     report(1.0, "done", None)
     return {"warmed": True}
+
+
+def run_flight_case(case: dict, *, report: Callable) -> dict:
+    """Build a flight case from its dict and solve it in this process.
+
+    The case is the four specs side by side (``engine.specs.case``). Returns a
+    ``FlightCaseResult``: the summary, the trajectory and attitude, every
+    output as a decimated curve, and which RocketPy solved it. A case that
+    cannot be built or solved is not an error of the job: it returns a result
+    whose status is "failed", with its problems, so the app can show each one
+    where it belongs.
+    """
+    report(0.05, "loading", "Reading the case")
+    from engine.builders.case import build_case
+    from engine.builders.flight import solve_flight
+    from engine.curves import build_attitude, build_trajectory
+    from engine.results.case import FlightCaseResult
+    from engine.results.outputs import get_output, list_outputs
+    from engine.results.summary import summarize
+    from engine.specs.case import FlightCase
+    from engine.specs.common import BuildError
+
+    model = FlightCase(**case)
+    try:
+        report(0.15, "building", "Assembling RocketPy objects")
+        built = build_case(model, solve=False)
+        report(0.30, "integrating", "Running 6-DOF solve")
+        started = time.perf_counter()
+        flight = solve_flight(
+            model.flight, built.rocket, built.environment, built.events
+        )
+        solve_time = time.perf_counter() - started
+    except BuildError as error:
+        report(1.0, "done", None)
+        return FlightCaseResult(
+            message="The flight case could not be solved",
+            status="failed",
+            problems=error.problems,
+        ).model_dump(mode="json")
+
+    report(0.80, "summary", "Reading the summary")
+    summary = summarize(flight)
+    report(0.88, "curves", "Decimating curves")
+    outputs, curves = [], []
+    for info in list_outputs(flight):
+        try:
+            curve = get_output(flight, info.name)
+        except Exception:  # noqa: BLE001 - an output may not apply here
+            continue
+        outputs.append(info)
+        curves.append(curve)
+    report(0.96, "encoding", "Serializing results")
+    result = FlightCaseResult(
+        solve_time=solve_time,
+        summary=summary,
+        trajectory=build_trajectory(flight),
+        attitude=build_attitude(flight),
+        outputs=outputs,
+        curves=curves,
+    ).model_dump(mode="json")
+    report(1.0, "done", None)
+    return result
