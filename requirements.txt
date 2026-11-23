@@ -9,7 +9,9 @@ pymongo>=4.15
 jsonpickle
 gunicorn
 uvicorn
-rocketpy
+# RocketPy's enh/control-refactor branch, pinned: controllers, sensors, control
+# surfaces and flight events, which the GUI engine builds on. Not yet released.
+rocketpy @ git+https://github.com/RocketPy-Team/RocketPy@912604954d9ec175405fe45cabe5fb6c74745703
 uptrace
 opentelemetry.instrumentation.fastapi
 opentelemetry.instrumentation.requests
