@@ -1,0 +1,591 @@
+import copy
+
+import pytest
+from pydantic import ValidationError
+
+from engine.specs.rocket import PART_KINDS, RocketSpec
+from tests.unit.test_specs.calisto import CALISTO_CASE
+
+CALISTO = CALISTO_CASE["rocket"]
+
+# One part of every kind and form, besides the Calisto's own.
+MORE_PARTS = [
+    {
+        "id": "canards",
+        "name": "Canard set",
+        "kind": "fins",
+        "fins_kind": "elliptical",
+        "n": 3,
+        "root_chord": 0.08,
+        "span": 0.05,
+        "position": 0.5,
+        "airfoil": {
+            "lift_coefficient": {
+                "points": [[0.0, 0.0], [10.0, 0.8]],
+                "source": {"name": "naca0012.csv"},
+            },
+            "unit": "degrees",
+        },
+    },
+    {
+        "id": "free-fins",
+        "name": "Free form fins",
+        "kind": "fins",
+        "fins_kind": "free_form",
+        "n": 4,
+        "shape_points": [[0, 0], [0.08, 0.1], [0.12, 0.1], [0.12, 0]],
+        "position": -0.9,
+        "cant_angle": 0.5,
+    },
+    {
+        "id": "body-lift",
+        "name": "Body lift",
+        "kind": "generic_surface",
+        "reference_area": 0.0127,
+        "reference_length": 0.127,
+        "coefficients": {
+            "cN": {
+                "variables": ["alpha", "mach"],
+                "points": [[0.0, 0.3, 0.0], [0.1, 0.3, 0.2]],
+            },
+            "cm_q": -2.0,
+        },
+        "center_of_pressure": [0, 0, -0.1],
+        "position": 0.2,
+        "controls": ["flap"],
+        "control_defaults": {"flap": 0.0},
+        "control_limits": {"flap": [-0.2, 0.2]},
+    },
+    {
+        "id": "air-brakes",
+        "name": "Air brakes",
+        "kind": "air_brakes",
+        "drag_coefficient_curve": {
+            "points": [[0.0, 0.3, 0.0], [1.0, 0.3, 1.2], [1.0, 0.9, 1.4]]
+        },
+        "position": -0.5,
+    },
+    {
+        "id": "control-fins",
+        "name": "Control fins",
+        "kind": "control_fins",
+        "fins": "fins",
+        "hinge_position": 0.4,
+        "deflection_limits": [-0.2, 0.2],
+    },
+    {
+        "id": "gimbal",
+        "name": "TVC gimbal",
+        "kind": "thrust_effector",
+        "code": "def thrust_and_nozzle(thrust, nozzle, pitch, conditions):\n"
+        "    return thrust, nozzle\n",
+        "controls": ["pitch"],
+    },
+    {
+        "id": "rcs",
+        "name": "RCS",
+        "kind": "force_effector",
+        "code": "def force_and_moment(firing, conditions):\n"
+        "    return (0, 0, 0), (0, 0, firing)\n",
+        "controls": ["firing"],
+        "position": 0.3,
+        "angular_position": 90,
+        "radius": 0.0635,
+    },
+    {
+        "id": "baro",
+        "name": "Barometer",
+        "kind": "sensor",
+        "sensor_kind": "barometer",
+        "position": 0.1,
+        "sampling_rate": 50,
+        "settings": {"noise_density": 0.5, "measurement_range": 110000},
+    },
+    {
+        "id": "imu-acc",
+        "name": "Accelerometer",
+        "kind": "sensor",
+        "sensor_kind": "accelerometer",
+        "position": [0.01, 0, 0.1],
+        "sampling_rate": 100,
+        "settings": {
+            "noise_density": [0.1, 0.1, 0.2],
+            "consider_gravity": True,
+        },
+    },
+    {
+        "id": "imu-gyro",
+        "name": "Gyroscope",
+        "kind": "sensor",
+        "sensor_kind": "gyroscope",
+        "position": 0.1,
+        "sampling_rate": 100,
+        "settings": {
+            "orientation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+            "acceleration_sensitivity": 0.01,
+        },
+    },
+    {
+        "id": "gps",
+        "name": "GNSS",
+        "kind": "sensor",
+        "sensor_kind": "gnss",
+        "position": 0.0,
+        "sampling_rate": 1,
+    },
+    {
+        "id": "apogee-controller",
+        "name": "Apogee controller",
+        "kind": "controller",
+        "controller_kind": "sampled",
+        "code": "def controller(context):\n    pass\n",
+        "sampling_rate": 10,
+        "memory": {"integral": 0.0, "armed": False, "history": [1.0, 2.0]},
+        "outputs": ["setpoint"],
+        "enable_on": {"kind": "burnout"},
+        "disable_on": {"kind": "time", "time": 20},
+    },
+    {
+        "id": "roll-damper",
+        "name": "Roll damper",
+        "kind": "controller",
+        "controller_kind": "continuous",
+        "code": "def law(states, controls, conditions):\n    pass\n",
+        "states": ["integral"],
+    },
+    {
+        "id": "late-chute",
+        "name": "Coded chute",
+        "kind": "parachute",
+        "cd_s": 0.5,
+        "trigger": {
+            "kind": "code",
+            "code": "def trigger(context):\n    ...\n",
+        },
+    },
+]
+
+
+def _rocket(parts=None, **changes) -> dict:
+    data = copy.deepcopy(CALISTO)
+    if parts is not None:
+        data["parts"] = copy.deepcopy(parts)
+    data.update(changes)
+    return data
+
+
+def _part(part_id: str) -> dict:
+    parts = CALISTO["parts"] + MORE_PARTS
+    return copy.deepcopy(next(p for p in parts if p["id"] == part_id))
+
+
+def _with_part(part: dict) -> dict:
+    return _rocket(CALISTO["parts"] + [part])
+
+
+def _round_trips(spec: RocketSpec) -> None:
+    dumped = spec.model_dump(mode="json")
+    again = RocketSpec.model_validate(dumped)
+    assert again == spec
+    assert again.model_dump(mode="json") == dumped
+
+
+def test_calisto_rocket_parses_and_round_trips():
+    spec = RocketSpec.model_validate(CALISTO)
+    assert [part.kind for part in spec.parts] == [
+        "nose",
+        "fins",
+        "tail",
+        "rail_buttons",
+        "parachute",
+        "parachute",
+    ]
+    _round_trips(spec)
+
+
+def test_a_part_of_every_kind_parses_and_round_trips():
+    spec = RocketSpec.model_validate(_rocket(CALISTO["parts"] + MORE_PARTS))
+    assert {part.kind for part in spec.parts} == set(PART_KINDS)
+    forms = {
+        (part.kind, getattr(part, f"{part.kind}_kind", None))
+        for part in spec.parts
+    }
+    for form in [
+        ("fins", "trapezoidal"),
+        ("fins", "elliptical"),
+        ("fins", "free_form"),
+        ("sensor", "barometer"),
+        ("sensor", "accelerometer"),
+        ("sensor", "gyroscope"),
+        ("sensor", "gnss"),
+        ("controller", "sampled"),
+        ("controller", "continuous"),
+    ]:
+        assert form in forms
+    _round_trips(spec)
+
+
+def test_the_parts_keep_their_order():
+    parts = CALISTO["parts"][::-1]
+    spec = RocketSpec.model_validate(_rocket(parts))
+    assert [part.id for part in spec.parts] == [part["id"] for part in parts]
+
+
+def test_rocketpys_defaults():
+    spec = RocketSpec.model_validate(CALISTO)
+    nose, fins, tail, buttons, drogue, _ = spec.parts
+    assert spec.length is None
+    assert spec.aerodynamics.kind == "parts"
+    assert (nose.bluffness, nose.power) == (0, None)
+    assert (fins.cant_angle, fins.radius, fins.airfoil) == (0, None, None)
+    assert tail.radius is None
+    assert (buttons.radius, buttons.angular_position) == (None, 45)
+    assert (drogue.noise, drogue.porosity, drogue.drag_coefficient) == (
+        (0, 0, 0),
+        0.0432,
+        1.4,
+    )
+    parachute = RocketSpec.model_validate(
+        _with_part(
+            {
+                "id": "x",
+                "name": "x",
+                "kind": "parachute",
+                "cd_s": 1,
+                "trigger": {"kind": "apogee"},
+            }
+        )
+    ).parts[-1]
+    assert (parachute.sampling_rate, parachute.lag) == (100, 0)
+
+
+# The rocket's rules
+
+
+def test_part_ids_are_unique():
+    tail = _part("tail")
+    tail["name"] = "Boattail"
+    tail["id"] = "fins"
+    with pytest.raises(ValidationError, match="Two parts have the id 'fins'"):
+        RocketSpec.model_validate(_with_part(tail))
+
+
+def test_code_names_are_unique():
+    tail = _part("tail")
+    tail["id"] = "tail-2"
+    tail["name"] = "  TAIL! "
+    with pytest.raises(ValidationError, match="code name 'tail'"):
+        RocketSpec.model_validate(_with_part(tail))
+
+
+def test_at_most_one_nose_cone():
+    nose = _part("nose")
+    nose.update(id="nose-2", name="Second nose")
+    with pytest.raises(ValidationError, match="at most one nose cone"):
+        RocketSpec.model_validate(_with_part(nose))
+
+
+def test_at_most_one_set_of_rail_buttons():
+    buttons = _part("rail-buttons")
+    buttons.update(id="buttons-2", name="More buttons")
+    with pytest.raises(ValidationError, match="at most one set of rail"):
+        RocketSpec.model_validate(_with_part(buttons))
+
+
+@pytest.mark.parametrize("fins", ["no-such-part", "tail"])
+def test_control_fins_turn_a_fin_set_of_the_rocket(fins):
+    control = _part("control-fins")
+    control["fins"] = fins
+    with pytest.raises(
+        ValidationError, match=f"no fin set with the id '{fins}'"
+    ):
+        RocketSpec.model_validate(_with_part(control))
+
+
+def test_a_fin_set_is_turned_by_one_control_fins():
+    first = _part("control-fins")
+    second = {**first, "id": "control-fins-2", "name": "More control fins"}
+    with pytest.raises(ValidationError, match="Two control fins turn"):
+        RocketSpec.model_validate(_rocket(CALISTO["parts"] + [first, second]))
+
+
+# Each part's rules
+
+
+@pytest.mark.parametrize(
+    "part_id, field",
+    [
+        ("fins", "root_chord"),
+        ("fins", "tip_chord"),
+        ("fins", "span"),
+        ("canards", "root_chord"),
+        ("canards", "span"),
+        ("free-fins", "shape_points"),
+    ],
+)
+def test_each_fins_kind_needs_its_fields(part_id, field):
+    part = _part(part_id)
+    del part[field]
+    with pytest.raises(ValidationError, match=field):
+        RocketSpec.model_validate(_rocket([part]))
+
+
+@pytest.mark.parametrize(
+    "part_id, field, value",
+    [
+        ("canards", "tip_chord", 0.03),
+        ("canards", "shape_points", [[0, 0], [1, 1], [1, 0]]),
+        ("free-fins", "root_chord", 0.1),
+    ],
+)
+def test_a_field_of_another_fins_kind_is_rejected(part_id, field, value):
+    part = _part(part_id)
+    part[field] = value
+    with pytest.raises(ValidationError, match="Extra inputs"):
+        RocketSpec.model_validate(_with_part(part))
+
+
+def test_an_unknown_fins_kind_is_rejected():
+    part = _part("canards")
+    part["fins_kind"] = "rectangular"
+    with pytest.raises(ValidationError, match="fins_kind"):
+        RocketSpec.model_validate(_with_part(part))
+
+
+def test_trapezoidal_fins_take_a_sweep_length_or_angle_not_both():
+    part = _part("fins")
+    part.update(id="fins-2", name="Fins 2", sweep_length=0.06, sweep_angle=30)
+    with pytest.raises(ValidationError, match="not both"):
+        RocketSpec.model_validate(_with_part(part))
+
+
+def test_a_fin_set_has_more_than_two_fins():
+    part = _part("canards")
+    part["n"] = 2
+    with pytest.raises(ValidationError, match="greater than or equal to 3"):
+        RocketSpec.model_validate(_with_part(part))
+
+
+def test_the_nose_shape_is_read_as_rocketpy_reads_it():
+    nose = _part("nose")
+    nose["shape"] = "Von Karman"
+    spec = RocketSpec.model_validate(_rocket([nose]))
+    assert spec.parts[0].shape == "vonkarman"
+
+
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        ({"shape": "powerseries"}, "needs its power"),
+        (
+            {"shape": "powerseries", "power": 0.5, "bluffness": 0.2},
+            "cannot have a bluffness",
+        ),
+        ({"shape": "cone"}, "shape"),
+    ],
+)
+def test_the_nose_shape_rules(changes, message):
+    nose = {**_part("nose"), **changes}
+    with pytest.raises(ValidationError, match=message):
+        RocketSpec.model_validate(_rocket([nose]))
+
+
+@pytest.mark.parametrize(
+    "trigger",
+    [
+        {"kind": "apogee"},
+        {"kind": "height", "height": 800},
+        {"kind": "code", "code": "def trigger(context):\n    return False\n"},
+    ],
+    ids=lambda trigger: trigger["kind"],
+)
+def test_a_parachute_trigger_is_apogee_a_height_or_code(trigger):
+    chute = {**_part("main"), "trigger": trigger}
+    spec = RocketSpec.model_validate(_rocket([chute]))
+    assert spec.parts[0].trigger.kind == trigger["kind"]
+    _round_trips(spec)
+
+
+@pytest.mark.parametrize(
+    "trigger",
+    [{"kind": "height", "height": -10}, {"kind": "time", "time": 3}, 800],
+    ids=["negative height", "unknown kind", "bare number"],
+)
+def test_another_parachute_trigger_is_rejected(trigger):
+    chute = {**_part("main"), "trigger": trigger}
+    with pytest.raises(ValidationError):
+        RocketSpec.model_validate(_rocket([chute]))
+
+
+def test_a_sampled_controller_needs_its_sampling_rate():
+    controller = _part("apogee-controller")
+    del controller["sampling_rate"]
+    with pytest.raises(ValidationError, match="sampling_rate"):
+        RocketSpec.model_validate(_with_part(controller))
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [("sampling_rate", 10), ("memory", {}), ("enable_on", {"kind": "never"})],
+)
+def test_a_continuous_controller_takes_none_of_a_sampled_ones_settings(
+    field, value
+):
+    controller = {**_part("roll-damper"), field: value}
+    with pytest.raises(ValidationError, match="Extra inputs"):
+        RocketSpec.model_validate(_with_part(controller))
+
+
+@pytest.mark.parametrize(
+    "part_id, field, names",
+    [
+        ("apogee-controller", "outputs", ["set point"]),
+        ("apogee-controller", "outputs", ["a", "a"]),
+        ("roll-damper", "states", ["_hidden"]),
+        ("gimbal", "controls", ["class"]),
+    ],
+)
+def test_names_read_in_code_are_checked(part_id, field, names):
+    part = {**_part(part_id), field: names}
+    with pytest.raises(ValidationError, match="cannot be used|only once"):
+        RocketSpec.model_validate(_with_part(part))
+
+
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        ({"control_defaults": {"yaw": 0.1}}, "not one of the controls"),
+        ({"control_limits": {"yaw": [0, 1]}}, "not one of the controls"),
+        ({"control_limits": {"pitch": [0.2, -0.2]}}, "low <= high"),
+    ],
+)
+def test_control_defaults_and_limits_are_checked(changes, message):
+    gimbal = {**_part("gimbal"), **changes}
+    with pytest.raises(ValidationError, match=message):
+        RocketSpec.model_validate(_with_part(gimbal))
+
+
+def test_a_thrust_effector_has_no_position():
+    gimbal = {**_part("gimbal"), "position": -1.2}
+    with pytest.raises(ValidationError, match="Extra inputs"):
+        RocketSpec.model_validate(_with_part(gimbal))
+
+
+@pytest.mark.parametrize("position", [None, [0.0, 0.0, 0.3]])
+def test_a_force_effector_is_placed_around_a_position_along_the_rocket(
+    position,
+):
+    rcs = {**_part("rcs"), "position": position}
+    with pytest.raises(ValidationError, match="give the position as a"):
+        RocketSpec.model_validate(_with_part(rcs))
+
+
+def test_control_fins_deflection_limits_are_ordered():
+    control = {**_part("control-fins"), "deflection_limits": [0.2, -0.2]}
+    with pytest.raises(ValidationError, match="low <= high"):
+        RocketSpec.model_validate(_with_part(control))
+
+
+def test_a_sensor_takes_the_settings_of_its_kind():
+    barometer = _part("baro")
+    barometer["settings"] = {"consider_gravity": True}
+    with pytest.raises(ValidationError, match="Extra inputs"):
+        RocketSpec.model_validate(_with_part(barometer))
+
+
+def test_a_sensor_without_settings_has_rocketpys_defaults():
+    gyro = {k: v for k, v in _part("imu-gyro").items() if k != "settings"}
+    spec = RocketSpec.model_validate(_with_part(gyro))
+    settings = spec.parts[-1].settings
+    assert settings.orientation == (0, 0, 0)
+    assert settings.measurement_range is None
+    assert (settings.noise_density, settings.noise_variance) == (0, 1)
+    assert settings.acceleration_sensitivity == 0
+
+
+@pytest.mark.parametrize(
+    "coefficients, message",
+    [
+        ({"cX": 0.1}, "pattern"),
+        ({"cm_z": 0.1}, "pattern"),
+        (
+            {"cN": {"variables": ["alpha"], "points": [[0.0, 0.1, 0.2]]}},
+            "2 values",
+        ),
+    ],
+)
+def test_generic_surface_coefficients_are_checked(coefficients, message):
+    surface = {**_part("body-lift"), "coefficients": coefficients}
+    with pytest.raises(ValidationError, match=message):
+        RocketSpec.model_validate(_with_part(surface))
+
+
+def test_air_brakes_drag_is_a_table_of_level_mach_and_coefficient():
+    brakes = _part("air-brakes")
+    brakes["drag_coefficient_curve"] = {"points": [[0.0, 0.5]]}
+    with pytest.raises(ValidationError):
+        RocketSpec.model_validate(_with_part(brakes))
+
+
+def test_a_center_of_mass_eccentricity_is_given_alone():
+    spec = RocketSpec.model_validate(
+        _rocket(eccentricity={"cp": [0.001, 0], "thrust": [0, 0.002]})
+    )
+    assert spec.eccentricity.cp == (0.001, 0)
+    with pytest.raises(ValidationError, match="give it alone"):
+        RocketSpec.model_validate(
+            _rocket(eccentricity={"cm": [0.001, 0], "cp": [0.001, 0]})
+        )
+
+
+def test_the_aerodynamics_of_a_whole_rocket_model():
+    aerodynamics = {
+        "kind": "coefficients",
+        "file": {"name": "calisto_cfd.csv"},
+        "coefficients": {"cA": 0.5, "cN_q": -1.0},
+        "overwrite": True,
+    }
+    spec = RocketSpec.model_validate(_rocket(aerodynamics=aerodynamics))
+    assert spec.aerodynamics.overwrite is True
+    _round_trips(spec)
+
+
+@pytest.mark.parametrize(
+    "inertia", [[6.321, 6.321, 0.034], [6.321, 6.321, 0.034, 0.1, 0.0, 0.0]]
+)
+def test_the_inertia_has_three_or_six_values(inertia):
+    spec = RocketSpec.model_validate(_rocket(inertia=inertia))
+    assert len(spec.inertia) == len(inertia)
+
+
+@pytest.mark.parametrize("inertia", [[6.321, 6.321], [6.321, 6.321, 0.034, 0]])
+def test_an_inertia_of_another_length_is_rejected(inertia):
+    with pytest.raises(ValidationError):
+        RocketSpec.model_validate(_rocket(inertia=inertia))
+
+
+def test_an_unknown_part_kind_is_rejected():
+    part = {"id": "x", "name": "x", "kind": "wing"}
+    with pytest.raises(ValidationError, match="The kind of a part must be"):
+        RocketSpec.model_validate(_with_part(part))
+
+
+def test_every_part_needs_an_id_and_a_name():
+    for field in ("id", "name"):
+        tail = {k: v for k, v in _part("tail").items() if k != field}
+        with pytest.raises(ValidationError, match=field):
+            RocketSpec.model_validate(_rocket([tail]))
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        _rocket(nose={"length": 0.5}),
+        _with_part({**_part("main"), "color": "orange"}),
+        _with_part({**_part("baro"), "settings": {"bias": 1}}),
+    ],
+    ids=["rocket", "part", "sensor settings"],
+)
+def test_an_unknown_field_is_rejected(data):
+    with pytest.raises(ValidationError, match="Extra inputs"):
+        RocketSpec.model_validate(data)
