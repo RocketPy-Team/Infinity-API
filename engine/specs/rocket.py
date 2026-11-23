@@ -428,11 +428,13 @@ class ForceEffectorPart(_Part, _Controllable):
 
 # One value for the three axes, or one per axis.
 PerAxis = Union[float, Vector3]
-# A float: the same range both ways; a pair: (positive, negative). None:
-# no limit (RocketPy's default, infinity).
+# A float: the same range both ways; a pair: (lowest, highest), which is how
+# RocketPy's code applies it (its docstring says "(positive, negative)").
+# None: no limit (RocketPy's default, infinity).
 MeasurementRange = Optional[Union[float, tuple[float, float]]]
-# Euler angles (yaw, pitch, roll) in rad, or a 3x3 rotation matrix from the
-# sensor's frame to the rocket's.
+# Three Euler angles in degrees, like every other angle of the specs and as
+# RocketPy's code reads them (its docstring says rad), or a 3x3 rotation
+# matrix from the sensor's frame to the rocket's.
 Orientation = Union[Vector3, tuple[Vector3, Vector3, Vector3]]
 
 # RocketPy's sensors compute the temperature effects from the operating

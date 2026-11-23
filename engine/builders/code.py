@@ -86,7 +86,9 @@ class UserCodeError(Exception):
         label: str,
         line: Optional[int],
         original: BaseException,
+        field: str = "code",
     ):
+        self.field = field
         self.stage = stage
         self.part = part
         self.label = label
@@ -96,7 +98,7 @@ class UserCodeError(Exception):
         super().__init__(f"{where}: {type(original).__name__}: {original}")
 
     def to_problem(self):
-        return problem(self.stage, str(self), part=self.part, field="code")
+        return problem(self.stage, str(self), part=self.part, field=self.field)
 
 
 def _line_in(filename: str, error: BaseException) -> Optional[int]:
@@ -136,12 +138,14 @@ class CodeScope:
         stage: Stage,
         part: Optional[str],
         label: str,
+        field: str = "code",
     ) -> dict[str, Optional[Callable]]:
         """Compile ``code`` and return the functions it defines.
 
         ``wanted`` maps the name of each function the code may define to
         whether it must. ``label`` names the code for people ("Apogee
-        controller"). Every returned function is wrapped so that an error it
+        controller"). ``field`` is the field of the spec that holds the code:
+        ``"code"`` for a part's own, ``"enable_on"`` for a condition. Every returned function is wrapped so that an error it
         raises during the flight becomes a :class:`UserCodeError` that knows
         its part and line.
 
@@ -151,9 +155,7 @@ class CodeScope:
         """
 
         def fail(message: str):
-            raise BuildError(
-                [problem(stage, message, part=part, field="code")]
-            )
+            raise BuildError([problem(stage, message, part=part, field=field)])
 
         if not code_allowed():
             fail(
@@ -184,12 +186,12 @@ class CodeScope:
                 fail(f"In {label}, `{name}` must be a function.")
             else:
                 found[name] = self._guarded(
-                    function, filename, stage, part, label
+                    function, filename, stage, part, label, field
                 )
         return found
 
     @staticmethod
-    def _guarded(function, filename, stage, part, label):
+    def _guarded(function, filename, stage, part, label, field="code"):
         """``function``, raising :class:`UserCodeError` in place of whatever it
         raises. ``functools.wraps`` keeps its signature, which RocketPy checks.
         """
@@ -204,7 +206,41 @@ class CodeScope:
                 Exception
             ) as error:  # noqa: BLE001 - any error is the user's
                 raise UserCodeError(
-                    stage, part, label, _line_in(filename, error), error
+                    stage,
+                    part,
+                    label,
+                    _line_in(filename, error),
+                    error,
+                    field,
                 ) from error
 
         return guarded
+
+
+def when_argument(
+    when,
+    scope: CodeScope,
+    *,
+    stage: Stage,
+    part: Optional[str],
+    label: str,
+    field: str = "code",
+):
+    """A ``When`` of a spec as RocketPy takes ``enable_on`` and
+    ``disable_on``: ``None`` for never, ``"burnout"`` or ``"apogee"``, a time
+    in s, or a function of the context. A ``When`` written in code defines
+    ``condition(context)``."""
+    if when.kind == "never":
+        return None
+    if when.kind == "time":
+        return when.time
+    if when.kind == "code":
+        return scope.functions(
+            when.code,
+            {"condition": True},
+            stage=stage,
+            part=part,
+            label=label,
+            field=field,
+        )["condition"]
+    return when.kind  # "burnout" and "apogee" are RocketPy's own names
