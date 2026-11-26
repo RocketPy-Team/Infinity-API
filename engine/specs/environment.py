@@ -17,6 +17,18 @@ from pydantic import Field, model_validator
 
 from engine.specs.common import ScalarOrTable, SourceFile, SpecModel, Table
 
+# RocketPy's names for the latest forecast of each model (the ``file``
+# shortcuts of ``set_atmospheric_model``). RocketPy refuses HIRESW and GEFS
+# for now, since NOAA's OPeNDAP server they came from is off.
+ForecastModel = Literal["AIGFS", "GFS", "NAM", "RAP", "HRRR", "HIRESW"]
+EnsembleModel = Literal["GEFS"]
+
+# RocketPy's ``pressure_conversion_factor``: a unit, or a positive number
+# the file's pressure is multiplied by to give Pa.
+PressureConversion = Union[
+    Literal["Pa", "hPa", "mbar"], Annotated[float, Field(gt=0)]
+]
+
 
 class ProfileValidity(SpecModel):
     """The date and the place a fetched profile holds for."""
@@ -24,6 +36,44 @@ class ProfileValidity(SpecModel):
     date: datetime
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=360)
+
+
+class GridPoint(SpecModel):
+    """A point of a weather model's grid, in degrees."""
+
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=360)
+
+
+class ProfileSource(SpecModel):
+    """What a profile was fetched with and what it holds, so the app can say
+    so once the project is reopened, and can tell when the atmosphere's
+    settings have changed since. What RocketPy does not expose for a source
+    is left out (None)."""
+
+    kind: Literal["sounding", "forecast", "reanalysis", "ensemble"]
+    # The settings it was fetched with.
+    model: Optional[Union[ForecastModel, EnsembleModel]] = None
+    # The name of the data file, never its path.
+    file: Optional[str] = None
+    # The sounding's address, or the OPeNDAP address that was read.
+    url: Optional[str] = None
+    dictionary: Optional[str] = None
+    pressure_conversion_factor: Optional[PressureConversion] = None
+    ensemble_member: Optional[int] = Field(None, ge=0)
+    # What the data holds: how many members (an ensemble), the model run the
+    # values at the launch time come from, the first and last date, and the
+    # hours between its times around the launch time.
+    members: Optional[int] = Field(None, ge=1)
+    init_date: Optional[datetime] = None
+    covers: Optional[tuple[datetime, datetime]] = None
+    interval_hours: Optional[float] = None
+    # The four grid points around the site that RocketPy interpolates
+    # between, when the data is gridded.
+    grid: Optional[list[GridPoint]] = None
+    # Rows of the wind table, and the highest height of the tables in m.
+    levels: Optional[int] = Field(None, ge=0)
+    top: Optional[float] = None
 
 
 class Profile(SpecModel):
@@ -40,6 +90,7 @@ class Profile(SpecModel):
     temperature: Table = Field(min_length=1)
     wind_u: Table = Field(min_length=1)
     wind_v: Table = Field(min_length=1)
+    source: Optional[ProfileSource] = None
 
 
 class StandardAtmosphere(SpecModel):
@@ -67,19 +118,6 @@ class SoundingAtmosphere(SpecModel):
     kind: Literal["sounding"] = "sounding"
     url: str = Field(min_length=1)
     resolved: Optional[Profile] = None
-
-
-# RocketPy's names for the latest forecast of each model (the ``file``
-# shortcuts of ``set_atmospheric_model``). RocketPy refuses HIRESW and GEFS
-# for now, since NOAA's OPeNDAP server they came from is off.
-ForecastModel = Literal["AIGFS", "GFS", "NAM", "RAP", "HRRR", "HIRESW"]
-EnsembleModel = Literal["GEFS"]
-
-# RocketPy's ``pressure_conversion_factor``: a unit, or a positive number
-# the file's pressure is multiplied by to give Pa.
-PressureConversion = Union[
-    Literal["Pa", "hPa", "mbar"], Annotated[float, Field(gt=0)]
-]
 
 
 class _WeatherFile(SpecModel):

@@ -260,3 +260,36 @@ def run_flight_case(case: dict, *, report: Callable) -> dict:
     ).model_dump(mode="json")
     report(1.0, "done", None)
     return result
+
+
+def run_atmosphere_fetch(request: dict, *, report: Callable) -> dict:
+    """Fetch an environment's atmosphere (a sounding, a forecast, a
+    reanalysis or an ensemble) with RocketPy, in this process.
+
+    ``request`` is an ``AtmosphereFetchRequest``: the environment, and the
+    path or address of the data file for an atmosphere read from one.
+    Returns an ``AtmosphereFetched`` with the profile to keep in the spec.
+    An atmosphere that cannot be fetched (no connection, a date or a site
+    outside the data, a missing file) is not an error of the job: its result
+    has status "failed" and one problem saying what to do.
+    """
+    report(0.02, "loading", "Reading the environment")
+    from engine.builders.atmosphere import fetch_profile
+    from engine.results.environment import (
+        AtmosphereFetched,
+        AtmosphereFetchRequest,
+    )
+    from engine.specs.common import BuildError
+
+    model = AtmosphereFetchRequest(**request)
+    try:
+        profile = fetch_profile(model.environment, model.file, report=report)
+    except BuildError as error:
+        report(1.0, "done", None)
+        return AtmosphereFetched(
+            message="The atmosphere could not be fetched",
+            status="failed",
+            problems=error.problems,
+        ).model_dump(mode="json")
+    report(1.0, "done", None)
+    return AtmosphereFetched(profile=profile).model_dump(mode="json")

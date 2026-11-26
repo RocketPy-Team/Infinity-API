@@ -16,6 +16,7 @@ from src.routes import (
     cases,
     console,
     environment,
+    environment_tools,
     flight,
     health,
     motor,
@@ -39,6 +40,7 @@ rest_app.include_router(motor.router)
 rest_app.include_router(rocket.router)
 rest_app.include_router(simulations.router)
 rest_app.include_router(cases.router)
+rest_app.include_router(environment_tools.router)
 rest_app.include_router(console.router)
 rest_app.include_router(health.router)
 

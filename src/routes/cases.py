@@ -78,14 +78,17 @@ class ProblemsRoute(APIRoute):
             try:
                 return await original(request)
             except RequestValidationError as error:
-                found = problems_from_validation(
-                    _Errors(error.errors()), error.body
-                )
+                found = self.problems(error)
                 if not found:  # not about the body: leave it to FastAPI
                     raise
                 return _refused(found)
 
         return handler
+
+    def problems(self, error: RequestValidationError) -> list[Problem]:
+        """The problems of a body that does not validate. A route whose body
+        is not a flight case places them its own way."""
+        return problems_from_validation(_Errors(error.errors()), error.body)
 
 
 router = APIRouter(
