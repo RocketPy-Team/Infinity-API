@@ -131,3 +131,20 @@ def test_numpy_math_and_the_dynamics_names_are_there(sidecar):
     found = _functions(CodeScope(), code, {"controller": True})
     pi, tau, parachute, six_dof = found["controller"](None)
     assert round(tau / pi) == 2 and parachute is not six_dof
+
+
+def test_a_condition_places_its_problems_on_its_own_field(sidecar):
+    from engine.builders.code import when_argument
+    from engine.specs.common import WhenCode
+
+    with pytest.raises(BuildError) as error:
+        when_argument(
+            WhenCode(code="x = 1\n"),
+            CodeScope(),
+            stage="rocket",
+            part="ctrl",
+            label="Controller, enable on",
+            field="enable_on",
+        )
+    (found,) = error.value.problems
+    assert (found.part, found.field) == ("ctrl", "enable_on")

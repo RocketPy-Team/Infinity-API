@@ -160,6 +160,70 @@ def test_checking_a_case_builds_it_without_solving(monkeypatch):
     assert check_case(FlightCase(**CALISTO_CASE)) == []
 
 
+def _with_brakes(level):
+    """The Calisto with air brakes held at ``level`` on the way up by a
+    controller, and a flight event that records the height at burnout."""
+    case = _case()
+    case["rocket"]["parts"] += [
+        {
+            "id": "brakes",
+            "name": "Air brakes",
+            "kind": "air_brakes",
+            "drag_coefficient_curve": {
+                "points": [
+                    [0.0, 0.0, 0.0],
+                    [0.0, 2.0, 0.0],
+                    [1.0, 0.0, 0.6],
+                    [1.0, 2.0, 0.6],
+                ]
+            },
+            "reference_area": 0.01,
+        },
+        {
+            "id": "ctrl",
+            "name": "Brake controller",
+            "kind": "controller",
+            "controller_kind": "sampled",
+            "sampling_rate": 20,
+            "code": (
+                "def controller(context):\n"
+                f"    level = {level} if context.state.vz > 0 else 0.0\n"
+                "    context.controls.air_brakes.deployment_level = level\n"
+            ),
+        },
+    ]
+    case["flight"]["terminate_on_apogee"] = True
+    case["flight"]["events"] = [
+        {
+            "id": "ev-burnout",
+            "name": "At burnout",
+            "trigger": {"kind": "burnout"},
+            "trigger_only_once": True,
+            "code": (
+                "def callback(context):\n"
+                "    context.record(height=context.height_agl)\n"
+            ),
+        }
+    ]
+    return case
+
+
+def test_a_controller_and_an_event_that_change_nothing_leave_the_apogee(
+    direct,
+):
+    """With the brakes held shut the flight is RocketPy's plain Calisto, to
+    a metre: the controller and the event ran, and cost nothing."""
+    built = build_case(FlightCase(**_with_brakes(0.0)))
+    assert built.scope.parts.brake_controller.triggered_times
+    assert built.scope.events.at_burnout.triggered_times
+    assert built.flight.apogee == pytest.approx(direct.apogee, abs=1.0)
+
+
+def test_a_controller_that_opens_the_brakes_lowers_the_apogee(direct):
+    built = build_case(FlightCase(**_with_brakes(1.0)))
+    assert built.flight.apogee < direct.apogee - 50
+
+
 def test_a_controller_and_an_event_fly_and_reach_each_other():
     """Air brakes moved by a controller, and a flight event that switches the
     controller off at burnout by its code name."""

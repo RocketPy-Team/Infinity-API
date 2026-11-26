@@ -145,9 +145,9 @@ class CodeScope:
         ``wanted`` maps the name of each function the code may define to
         whether it must. ``label`` names the code for people ("Apogee
         controller"). ``field`` is the field of the spec that holds the code:
-        ``"code"`` for a part's own, ``"enable_on"`` for a condition. Every returned function is wrapped so that an error it
-        raises during the flight becomes a :class:`UserCodeError` that knows
-        its part and line.
+        ``"code"`` for a part's own, ``"enable_on"`` for a condition. Every
+        returned function is wrapped so that an error it raises during the
+        flight becomes a :class:`UserCodeError` that knows its part and line.
 
         Raises :class:`engine.specs.common.BuildError` when code may not run
         here, does not compile, raises while being loaded, or lacks a function
