@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
+from engine.rocketpy_info import ROCKETPY_VERSION
 from engine.specs.common import BuildError, Table, problem
 from engine.specs.environment import (
     EnsembleAtmosphere,
@@ -233,11 +234,31 @@ def sounding_message(error: BaseException, host: str = WYOMING) -> str:
             f"{host} did not return the sounding: check the address, or try "
             f"again later (RocketPy: {why})."
         )
-    return (
+    message = (
         "The page at this address is not a sounding table RocketPy can "
         f"read: copy the address of a sounding shown as Text: List on "
         f"{WYOMING} (RocketPy: {why})."
     )
+    if not reads_present_soundings():
+        # Wyoming changed its pages; RocketPy reads the present ones from
+        # 1.13.0 on, and an older one fails on a good address too.
+        message += (
+            f" This engine runs RocketPy {ROCKETPY_VERSION}, which cannot "
+            "read Wyoming's present pages: RocketPy reads them from "
+            "version 1.13 on."
+        )
+    return message
+
+
+def reads_present_soundings(version: str = ROCKETPY_VERSION) -> bool:
+    """Whether a RocketPy of ``version`` reads the pages Wyoming serves
+    now (its fix came with 1.13.0). A version that cannot be read as
+    numbers is taken to."""
+    try:
+        major, minor = (int(part) for part in version.split(".")[:2])
+    except ValueError:
+        return True
+    return (major, minor) >= (1, 13)
 
 
 # ---- a forecast, a reanalysis, an ensemble ----

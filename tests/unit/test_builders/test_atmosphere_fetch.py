@@ -14,6 +14,7 @@ import rocketpy.environment.environment as rocketpy_environment
 import rocketpy.environment.fetchers as rocketpy_fetchers
 from rocketpy.environment.tools import geodesic_to_lambert_conformal
 
+from engine.builders import atmosphere
 from engine.builders.atmosphere import (
     FETCH_ATTEMPTS,
     fetch_profile,
@@ -491,6 +492,35 @@ def test_a_page_that_is_not_a_sounding_table(monkeypatch):
     assert message.startswith(
         "The page at this address is not a sounding table RocketPy can read"
     )
+
+
+def test_a_rocketpy_before_wyomings_present_pages_is_named(monkeypatch):
+    _serve_sounding(monkeypatch, page="<html>Hello</html>")
+    monkeypatch.setattr(atmosphere, "ROCKETPY_VERSION", "1.12.1")
+    monkeypatch.setattr(atmosphere, "reads_present_soundings", lambda: False)
+    message = _only_problem(_spec({"kind": "sounding", "url": SOUNDING_URL}))
+    assert message.endswith(
+        "This engine runs RocketPy 1.12.1, which cannot read Wyoming's "
+        "present pages: RocketPy reads them from version 1.13 on."
+    )
+
+    monkeypatch.setattr(atmosphere, "reads_present_soundings", lambda: True)
+    message = _only_problem(_spec({"kind": "sounding", "url": SOUNDING_URL}))
+    assert "This engine runs" not in message
+
+
+@pytest.mark.parametrize(
+    "version, reads",
+    [
+        ("1.12.1", False),
+        ("1.13.0", True),
+        ("1.13.0.post1", True),
+        ("2.0.0", True),
+        ("unknown", True),
+    ],
+)
+def test_the_rocketpy_that_reads_wyomings_present_pages(version, reads):
+    assert atmosphere.reads_present_soundings(version) is reads
 
 
 def test_an_address_that_is_not_wyoming_is_refused_unasked(monkeypatch):
