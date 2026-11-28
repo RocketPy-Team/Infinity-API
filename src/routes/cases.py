@@ -34,7 +34,13 @@ from engine.specs.case import (
     case_has_code,
     problems_from_validation,
 )
-from engine.specs.common import BuildError, Problem, code_name, problem
+from engine.specs.common import (
+    BuildError,
+    Problem,
+    Stage,
+    code_name,
+    problem,
+)
 from src.dependencies import JobManagerDep
 
 
@@ -89,6 +95,39 @@ class ProblemsRoute(APIRoute):
         """The problems of a body that does not validate. A route whose body
         is not a flight case places them its own way."""
         return problems_from_validation(_Errors(error.errors()), error.body)
+
+
+class _Listed:
+    """Validation errors already taken out of a request, in the shape
+    ``problems_from_validation`` reads."""
+
+    def __init__(self, errors):
+        self._errors = errors
+
+    def errors(self):
+        return self._errors
+
+
+class StageProblemsRoute(ProblemsRoute):
+    """Problems of a body about one spec, all placed on that spec's stage:
+    an error inside the spec (the body's field named as the stage) on its
+    field, one beside it (``points``, ``file``, ``id``) on that field of
+    the stage. A subclass names its stage."""
+
+    stage: Stage = "flight"
+
+    def problems(self, error: RequestValidationError) -> list[Problem]:
+        stage = self.stage
+        errors = _Errors(error.errors()).errors()
+        inside = [e for e in errors if e["loc"][:1] == (stage,)]
+        beside = [
+            {**e, "loc": (stage, *e["loc"])}
+            for e in errors
+            if e["loc"][:1] != (stage,)
+        ]
+        return problems_from_validation(
+            _Listed(inside), error.body
+        ) + problems_from_validation(_Listed(beside), {stage: error.body})
 
 
 router = APIRouter(

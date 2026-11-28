@@ -55,6 +55,45 @@ def test_check_a_good_case_has_no_problems_and_names_its_parts():
     assert body["events"] == []
 
 
+def test_check_a_case_whose_thrust_is_an_expression():
+    """Built as a flight builds it, without solving the flight: the empty
+    points beside the expression are not used."""
+    case = copy.deepcopy(CALISTO_CASE)
+    case["motor"]["thrust_source"] = []
+    case["motor"]["thrust_from"] = {
+        "kind": "expression",
+        "text": "2200 if t < 3.5 else 2200 * (3.9 - t) / 0.4",
+    }
+    resp = client.post("/cases/check", json=case)
+    assert resp.status_code == 200
+    assert resp.json()["problems"] == []
+
+
+def test_check_places_a_thrust_expression_that_cannot_be_flown():
+    case = copy.deepcopy(CALISTO_CASE)
+    case["motor"]["thrust_source"] = []
+    case["motor"]["thrust_from"] = {"kind": "expression", "text": "1 / t"}
+    resp = client.post("/cases/check", json=case)
+    assert resp.status_code == 200
+    (found,) = resp.json()["problems"]
+    assert (found["stage"], found["field"]) == ("motor", "thrust_from.text")
+    assert found["message"] == (
+        "The thrust expression has no value at t = 0 s: division by zero."
+    )
+
+
+def test_check_places_a_bad_thrust_expression_on_its_text():
+    case = copy.deepcopy(CALISTO_CASE)
+    case["motor"]["thrust_from"] = {"kind": "expression", "text": "2 t"}
+    resp = client.post("/cases/check", json=case)
+    assert resp.status_code == 422
+    (found,) = resp.json()["problems"]
+    assert (found["stage"], found["field"]) == ("motor", "thrust_from.text")
+    assert found["message"].startswith(
+        "The thrust expression cannot be read at character 3"
+    )
+
+
 def test_check_places_a_problem_found_while_building():
     case = copy.deepcopy(CALISTO_CASE)
     case["environment"]["atmosphere"] = {"kind": "forecast", "model": "GFS"}

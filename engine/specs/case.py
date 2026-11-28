@@ -10,6 +10,7 @@ from typing import Optional, get_args
 
 from pydantic import BaseModel, ValidationError
 
+from engine.models.sub.tanks import FLUIDS, TIMED_FIELDS
 from engine.specs.common import Problem, SpecModel, Stage
 from engine.specs.environment import EnvironmentSpec
 from engine.specs.flight import FlightSpec
@@ -94,12 +95,72 @@ def _problem(error: Mapping, data: object) -> Problem:
     discriminator = _discriminator(error)
     if discriminator is not None and field is None:
         field = discriminator
-    return Problem(
-        stage=stage,
-        part=part,
-        field=field,
-        message=_message(error, field, discriminator),
-    )
+    if stage == "motor" and names[:1] == ["thrust_from"] and len(names) > 1:
+        # Where the thrust came from is a form of its own: its fields are
+        # placed under it.
+        field = ".".join(names)
+    message = _message(error, field, discriminator)
+    tank = _tank_index(loc) if stage == "motor" else None
+    if tank is not None and "tanks" in names:
+        # A motor's tanks have no ids: placed by index, named from 1.
+        inside = _formula_field(names[names.index("tanks") + 1 :])
+        field = ".".join(["tanks", str(tank), *inside]) if inside else "tanks"
+        said = _tank_message(error, inside) or message
+        message = f"Tank {tank + 1}: {said[0].lower()}{said[1:]}"
+    return Problem(stage=stage, part=part, field=field, message=message)
+
+
+def _tank_index(loc: Sequence) -> Optional[int]:
+    """The index of the motor's tank a location goes through, if any."""
+    for i in range(len(loc) - 1):
+        if loc[i] == "tanks" and isinstance(loc[i + 1], int):
+            return loc[i + 1]
+    return None
+
+
+def _formula_field(inside: list[str]) -> list[str]:
+    """The fields inside a tank a location goes through, those inside a
+    formula left out: a formula's ``expression`` given wrong is placed on
+    the field that holds the formula, as a number of the wrong kind there
+    is."""
+    if len(inside) > 1 and inside[0] in TIMED_FIELDS:
+        return inside[:1]
+    if len(inside) > 2 and inside[0] in FLUIDS and inside[1] == "density":
+        return inside[:2]
+    return inside
+
+
+def _tank_message(error: Mapping, inside: list[str]) -> Optional[str]:
+    """What a field of a tank that takes a number, a table or a formula
+    must be: pydantic's own words name only the first form it tried. An
+    error a validator words itself (an expression that cannot be read) is
+    said in its own words."""
+    if error["type"] in ("missing", "value_error"):
+        return None
+    if not inside:
+        return "it must be a tank, with its fields."
+    name = inside[-1]
+    if name in TIMED_FIELDS and len(inside) == 1:
+        words = name.replace("_", " ")
+        return (
+            f"the {words} must be a number, a table of (time in s, value) "
+            "rows, or an expression of t (the time in s)."
+        )
+    if name == "density" and len(inside) == 2:
+        return (
+            f"the {inside[0]}'s density must be a number in kg/m^3, a table "
+            "of (temperature in K, pressure in Pa, density in kg/m^3) rows, "
+            "or an expression of T (the temperature in K) and p (the "
+            "pressure in Pa)."
+        )
+    if name == "profile" and len(inside) == 1:
+        return "the profile must be (height in m, radius in m) rows."
+    if name == "geometry" and len(inside) == 1:
+        return (
+            "the geometry must be stretches of ((start in m, end in m), "
+            "radius in m)."
+        )
+    return None
 
 
 def _discriminator(error: Mapping) -> Optional[str]:
@@ -166,12 +227,21 @@ def _id_of(item: object) -> Optional[str]:
     return None
 
 
+# What a field is called in a message, where its own name would not say.
+_LABELS = {"thrust_from.text": "the thrust expression"}
+
+
 def _message(
     error: Mapping, field: Optional[str], discriminator: Optional[str]
 ) -> str:
     """One plain sentence from a pydantic error."""
     kind = error["type"]
-    label = f"the {field.replace('_', ' ')}" if field else "this value"
+    if field is None:
+        label = "this value"
+    else:
+        name = field.rsplit(".", 1)[-1].replace("_", " ")
+        label = _LABELS.get(field, f"the {name}")
+    ctx = error.get("ctx") or {}
     if discriminator is not None:
         if field != discriminator:
             label = f"the {discriminator.replace('_', ' ')} of {label}"
@@ -180,6 +250,9 @@ def _message(
             text = f"{label} must be one of {expected}"
         else:
             text = f"{label} is required"
+    elif kind == "missing" and "error" in ctx:
+        # A field a validator found missing, with its own words.
+        text = str(ctx["error"])
     elif kind == "missing" and isinstance(error["loc"][-1], int):
         # An item missing from a fixed number of values.
         text = f"{label} has too few values"
@@ -190,7 +263,8 @@ def _message(
     elif kind == "too_long":
         text = f"{label} has too many values"
     elif kind == "extra_forbidden":
-        text = f"'{field}' is not a known field here: remove it"
+        known = field.rsplit(".", 1)[-1] if field else field
+        text = f"'{known}' is not a known field here: remove it"
     elif kind == "value_error":
         text = str(error["ctx"]["error"])
     elif kind == "string_pattern_mismatch":

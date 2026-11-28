@@ -18,7 +18,6 @@ import os
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, status
-from fastapi.exceptions import RequestValidationError
 from opentelemetry import trace
 
 from engine.builders.atmosphere import find_elevation
@@ -33,41 +32,17 @@ from engine.results.environment import (
     EnvironmentProfileRequest,
     environment_profile,
 )
-from engine.specs.case import problems_from_validation
 from engine.specs.common import Problem, problem
 from src.dependencies import JobManagerDep
-from src.routes.cases import CaseProblems, ProblemsRoute, _Errors, _refused
+from src.routes.cases import CaseProblems, StageProblemsRoute, _refused
 
 
-class _Listed:
-    """Validation errors already taken out of a request, in the shape
-    ``problems_from_validation`` reads."""
-
-    def __init__(self, errors):
-        self._errors = errors
-
-    def errors(self):
-        return self._errors
-
-
-class EnvironmentProblemsRoute(ProblemsRoute):
+class EnvironmentProblemsRoute(StageProblemsRoute):
     """Problems placed as for a flight case, all on the environment stage:
     an error inside the spec on its field, one beside it (``points``,
     ``file``, a point's ``latitude``) on that field of the environment."""
 
-    def problems(self, error: RequestValidationError) -> list[Problem]:
-        errors = _Errors(error.errors()).errors()
-        inside = [e for e in errors if e["loc"][:1] == ("environment",)]
-        beside = [
-            {**e, "loc": ("environment", *e["loc"])}
-            for e in errors
-            if e["loc"][:1] != ("environment",)
-        ]
-        return problems_from_validation(
-            _Listed(inside), error.body
-        ) + problems_from_validation(
-            _Listed(beside), {"environment": error.body}
-        )
+    stage = "environment"
 
 
 router = APIRouter(

@@ -9,19 +9,13 @@ from rocketpy.motors.liquid_motor import LiquidMotor
 from rocketpy.motors.hybrid_motor import HybridMotor
 from rocketpy.motors import (
     EmptyMotor,
-    Fluid,
     GenericMotor,
-    LevelBasedTank,
-    MassBasedTank,
-    MassFlowRateBasedTank,
-    UllageBasedTank,
-    TankGeometry,
 )
 
 from engine.exceptions import EngineValidationError
 
 from engine import logger
-from engine.models.sub.tanks import TankKinds
+from engine.builders.tanks import rocketpy_tank, tank_problems
 from engine.models.motor import MotorKinds, MotorModel
 from engine.views.motor import MotorSimulation, MotorDrawingGeometryView
 from engine.views.drawing import (
@@ -182,55 +176,16 @@ class MotorService:
                 )
 
         if motor.motor_kind not in (MotorKinds.SOLID, MotorKinds.GENERIC):
-            for tank in motor.tanks or []:
-                # dict() would silently collapse duplicate segment ranges,
-                # dropping geometry the user thinks is there — reject instead.
-                if len(dict(tank.geometry)) != len(tank.geometry):
+            # Built as the stateless builder builds them: what the tank
+            # checks refuse is an EngineValidationError, and RocketPy's own
+            # refusals are raised as RocketPy raises them.
+            for index, tank in enumerate(motor.tanks or []):
+                problems = tank_problems(tank, index)
+                if problems:
                     raise EngineValidationError(
-                        f"Tank '{tank.name}' has duplicate geometry segment"
-                        " ranges; each [x0, x1] range must be unique."
+                        " ".join(found.message for found in problems)
                     )
-                tank_core = {
-                    "name": tank.name,
-                    "geometry": TankGeometry(
-                        geometry_dict=dict(tank.geometry)
-                    ),
-                    "flux_time": tank.flux_time,
-                    # RocketPy needs live Fluid objects — passing the pydantic
-                    # TankFluids through crashes on the first density lookup.
-                    "gas": Fluid(name=tank.gas.name, density=tank.gas.density),
-                    "liquid": Fluid(
-                        name=tank.liquid.name, density=tank.liquid.density
-                    ),
-                    "discretize": tank.discretize,
-                }
-
-                match tank.tank_kind:
-                    case TankKinds.LEVEL:
-                        rocketpy_tank = LevelBasedTank(
-                            **tank_core, liquid_height=tank.liquid_height
-                        )
-                    case TankKinds.MASS:
-                        rocketpy_tank = MassBasedTank(
-                            **tank_core,
-                            liquid_mass=tank.liquid_mass,
-                            gas_mass=tank.gas_mass,
-                        )
-                    case TankKinds.MASS_FLOW:
-                        rocketpy_tank = MassFlowRateBasedTank(
-                            **tank_core,
-                            gas_mass_flow_rate_in=tank.gas_mass_flow_rate_in,
-                            gas_mass_flow_rate_out=tank.gas_mass_flow_rate_out,
-                            liquid_mass_flow_rate_in=tank.liquid_mass_flow_rate_in,
-                            liquid_mass_flow_rate_out=tank.liquid_mass_flow_rate_out,
-                            initial_liquid_mass=tank.initial_liquid_mass,
-                            initial_gas_mass=tank.initial_gas_mass,
-                        )
-                    case TankKinds.ULLAGE:
-                        rocketpy_tank = UllageBasedTank(
-                            **tank_core, ullage=tank.ullage
-                        )
-                rocketpy_motor.add_tank(rocketpy_tank, tank.position)
+                rocketpy_motor.add_tank(rocketpy_tank(tank), tank.position)
 
         return cls(motor=rocketpy_motor)
 

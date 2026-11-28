@@ -194,6 +194,94 @@ def test_a_rule_of_a_whole_spec_is_placed_on_its_stage():
     assert problems["motor"].field == "burn_time"
 
 
+def test_a_thrust_expression_without_points_validates():
+    data = _case()
+    data["motor"]["thrust_source"] = []
+    data["motor"]["thrust_from"] = {"kind": "expression", "text": "2000"}
+    case = FlightCase.model_validate(data)
+    assert case.motor.thrust_from.kind == "expression"
+
+
+def test_points_left_out_are_placed_on_the_thrust_source():
+    data = _case()
+    data["motor"]["thrust_source"] = []
+    (problem,) = _problems(data)
+    assert (problem.stage, problem.field) == ("motor", "thrust_source")
+    assert problem.message == "The thrust source has too few values."
+
+
+def test_a_thrust_expression_without_a_burn_time_is_placed_on_it():
+    data = _case()
+    del data["motor"]["burn_time"]
+    data["motor"]["thrust_from"] = {"kind": "expression", "text": "2000"}
+    (problem,) = _problems(data)
+    assert (problem.stage, problem.part, problem.field) == (
+        "motor",
+        None,
+        "burn_time",
+    )
+    assert problem.message.startswith(
+        "A thrust given as an expression needs a burn time"
+    )
+
+
+@pytest.mark.parametrize(
+    "thrust_from, message",
+    [
+        (
+            {"kind": "expression", "text": "x"},
+            "The thrust expression uses 'x', which is not known.",
+        ),
+        ({"kind": "expression"}, "The thrust expression is required."),
+        (
+            {"kind": "expression", "text": 3},
+            "The thrust expression should be a valid string.",
+        ),
+    ],
+)
+def test_a_bad_thrust_expression_is_placed_on_its_text(thrust_from, message):
+    data = _case()
+    data["motor"]["thrust_from"] = thrust_from
+    (problem,) = _problems(data)
+    assert (problem.stage, problem.part, problem.field) == (
+        "motor",
+        None,
+        "thrust_from.text",
+    )
+    assert problem.message.startswith(message)
+
+
+@pytest.mark.parametrize(
+    "thrust_from, field, message",
+    [
+        (
+            {"kind": "constant", "thrust": -1},
+            "thrust_from.thrust",
+            "The thrust should be greater than 0.",
+        ),
+        (
+            {"kind": "typed", "by": "me"},
+            "thrust_from.by",
+            "'by' is not a known field here: remove it.",
+        ),
+        (
+            {"kind": "url"},
+            "thrust_from",
+            None,
+        ),
+    ],
+)
+def test_where_the_thrust_came_from_is_placed_under_it(
+    thrust_from, field, message
+):
+    data = _case()
+    data["motor"]["thrust_from"] = thrust_from
+    (problem,) = _problems(data)
+    assert (problem.stage, problem.field) == ("motor", field)
+    if message is not None:
+        assert problem.message == message
+
+
 def test_a_missing_spec_is_placed_on_its_stage():
     data = _case()
     del data["motor"]

@@ -11,8 +11,10 @@ from rocketpy.motors.solid_motor import SolidMotor
 from rocketpy.motors.liquid_motor import LiquidMotor
 from rocketpy.motors.hybrid_motor import HybridMotor
 from rocketpy import (
+    CylindricalTank,
     LevelBasedTank,
     MassBasedTank,
+    SphericalTank,
     UllageBasedTank,
 )
 from rocketpy.rocket.aero_surface import (
@@ -34,7 +36,13 @@ from engine.models.sub.aerosurfaces import (
     Tail,
     Parachute,
 )
-from engine.models.sub.tanks import MotorTank, TankFluids, TankKinds
+from engine.builders.tanks import DEFAULT_PRESSURE, DEFAULT_TEMPERATURE
+from engine.models.sub.tanks import (
+    MotorTank,
+    TankFluids,
+    TankKinds,
+    TankShapes,
+)
 from engine.views.summary import (
     AttitudeCurve,
     Curve,
@@ -191,6 +199,10 @@ class FlightService:
         match thrust:
             case np.ndarray():
                 thrust = thrust.tolist()
+            case _ if callable(thrust):
+                # A thrust given as a function (or a ``Function``): the
+                # points RocketPy read it at, which are what it flies.
+                thrust = np.asarray(motor.thrust.source).tolist()
 
         data = {
             "thrust_source": thrust,
@@ -272,24 +284,22 @@ class FlightService:
                 case _:
                     tank_kind = TankKinds.MASS_FLOW
 
-            geometry = [
-                (bounds, float(func(0)))
-                for bounds, func in tank.geometry.geometry.items()
-            ]
-
+            _t = FlightService._timed
             data: dict = {
-                "geometry": geometry,
+                **FlightService._tank_shape(tank.geometry),
                 "gas": TankFluids(
                     name=tank.gas.name,
-                    density=tank.gas.density,
+                    density=FlightService._density(tank.gas),
                 ),
                 "liquid": TankFluids(
                     name=tank.liquid.name,
-                    density=tank.liquid.density,
+                    density=FlightService._density(tank.liquid),
                 ),
                 "flux_time": tank.flux_time,
                 "position": position,
                 "discretize": tank.discretize,
+                "temperature": _t(tank.temperature),
+                "pressure": _t(tank.pressure),
                 "tank_kind": tank_kind,
                 "name": tank.name,
             }
@@ -297,32 +307,102 @@ class FlightService:
             _f = FlightService._to_float
             match tank_kind:
                 case TankKinds.LEVEL:
-                    data["liquid_height"] = _f(tank.liquid_height)
+                    data["liquid_height"] = _t(tank.liquid_height)
                 case TankKinds.MASS:
-                    data["liquid_mass"] = _f(tank.liquid_mass)
-                    data["gas_mass"] = _f(tank.gas_mass)
+                    data["liquid_mass"] = _t(tank.liquid_mass)
+                    data["gas_mass"] = _t(tank.gas_mass)
                 case TankKinds.MASS_FLOW:
                     data |= {
-                        "gas_mass_flow_rate_in": _f(
+                        "gas_mass_flow_rate_in": _t(
                             tank.gas_mass_flow_rate_in
                         ),
-                        "gas_mass_flow_rate_out": _f(
+                        "gas_mass_flow_rate_out": _t(
                             tank.gas_mass_flow_rate_out
                         ),
-                        "liquid_mass_flow_rate_in": _f(
+                        "liquid_mass_flow_rate_in": _t(
                             tank.liquid_mass_flow_rate_in
                         ),
-                        "liquid_mass_flow_rate_out": _f(
+                        "liquid_mass_flow_rate_out": _t(
                             tank.liquid_mass_flow_rate_out
                         ),
                         "initial_liquid_mass": _f(tank.initial_liquid_mass),
                         "initial_gas_mass": _f(tank.initial_gas_mass),
                     }
                 case TankKinds.ULLAGE:
-                    data["ullage"] = _f(tank.ullage)
+                    data["ullage"] = _t(tank.ullage)
 
             tanks.append(MotorTank(**data))
         return tanks
+
+    @staticmethod
+    def _tank_shape(geometry) -> dict:
+        """A RocketPy tank geometry as the fields of ``MotorTank``: its own
+        shape for a cylinder or a sphere, else its stretches, each with its
+        radius at its middle."""
+        match geometry:
+            case CylindricalTank():
+                described = geometry.to_dict()
+                return {
+                    "tank_shape": TankShapes.CYLINDER,
+                    "radius": float(described["radius"]),
+                    "height": float(described["height"]),
+                    "spherical_caps": bool(described["spherical_caps"]),
+                }
+            case SphericalTank():
+                return {
+                    "tank_shape": TankShapes.SPHERE,
+                    "radius": float(geometry.to_dict()["radius"]),
+                }
+            case _:
+                return {
+                    "geometry": [
+                        (
+                            (float(low), float(high)),
+                            float(radius((low + high) / 2)),
+                        )
+                        for (low, high), radius in geometry.geometry.items()
+                    ]
+                }
+
+    @staticmethod
+    def _timed(value):
+        """A RocketPy value of time as ``MotorTank`` takes it: a number when
+        it does not change, else its (time, value) rows."""
+        match value:
+            case Function() if (
+                isinstance(value.source, np.ndarray)
+                and value.source.ndim == 2
+                and value.source.shape[1] == 2
+            ):
+                rows = value.source
+                if np.all(rows[:, 1] == rows[0, 1]):
+                    return float(rows[0, 1])
+                return [(float(t), float(v)) for t, v in rows]
+            case Function():
+                return float(value(0))
+            case _:
+                return float(value)
+
+    @staticmethod
+    def _density(fluid):
+        """A RocketPy fluid's density as ``TankFluids`` takes it: a number,
+        or its (temperature, pressure, density) rows."""
+        density = fluid.density
+        match density:
+            case Function() if (
+                isinstance(density.source, np.ndarray)
+                and density.source.ndim == 2
+                and density.source.shape[1] == 3
+            ):
+                return [tuple(float(v) for v in row) for row in density.source]
+            case Function():
+                return float(
+                    fluid.density_function(
+                        DEFAULT_TEMPERATURE, DEFAULT_PRESSURE
+                    )
+                )
+            case _:
+                return float(density)
 
     @staticmethod
     def _drag_to_list(fn) -> list:

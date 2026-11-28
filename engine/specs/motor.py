@@ -12,8 +12,10 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Optional, Union
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic_core import InitErrorDetails, PydanticCustomError
 
+from engine.builders.expressions import expression_problems
 from engine.models.sub.tanks import MotorTank
 from engine.specs.common import Inertia, SpecModel, Table
 
@@ -47,12 +49,32 @@ class ThrustFromTyped(SpecModel):
     kind: Literal["typed"] = "typed"
 
 
+class ThrustFromExpression(SpecModel):
+    """The thrust is an expression of the time ``t`` in s, such as
+    ``2000 * exp(-t / 3)``, which ``engine.builders.expressions`` reads
+    (never as code). It is the source: the motor's ``thrust_source`` is not
+    used, and its ``burn_time`` is needed."""
+
+    kind: Literal["expression"] = "expression"
+    # 1 to 500 characters, the spaces around it not counted.
+    text: str
+
+    @field_validator("text")
+    @classmethod
+    def _an_expression(cls, value: str) -> str:
+        problems = expression_problems(value)
+        if problems:
+            raise ValueError(problems[0])
+        return value
+
+
 ThrustFrom = Annotated[
     Union[
         ThrustFromFile,
         ThrustFromThrustCurve,
         ThrustFromConstant,
         ThrustFromTyped,
+        ThrustFromExpression,
     ],
     Field(discriminator="kind"),
 ]
@@ -97,12 +119,15 @@ class MotorSpec(SpecModel):
     """A motor of any of RocketPy's four kinds."""
 
     motor_kind: MotorKind
-    # The points that are flown: (time in s, thrust in N) rows.
-    thrust_source: Table = Field(min_length=1)
-    # Where the points came from. Left out: they were typed in.
+    # The points that are flown: (time in s, thrust in N) rows, at least
+    # one. With a thrust given as an expression, not used, and may be empty.
+    thrust_source: Table
+    # Where the points came from. Left out: they were typed in. An
+    # expression is the thrust itself, in place of the points.
     thrust_from: ThrustFrom = Field(default_factory=ThrustFromTyped)
     # None: from the first to the last time of ``thrust_source``, as RocketPy
-    # does. A GENERIC motor needs it.
+    # does. A GENERIC motor needs it, and so does a thrust given as an
+    # expression.
     burn_time: Optional[BurnTime] = None
     # For a curve against time alone, RocketPy's ``Function`` takes these.
     interpolation_method: Literal[
@@ -160,6 +185,47 @@ class MotorSpec(SpecModel):
                     "out."
                 )
         return value
+
+    @model_validator(mode="after")
+    def _thrust(self):
+        """The points, unless the thrust is an expression, which needs a
+        burn time. Each error is placed on its field."""
+        errors: list[InitErrorDetails] = []
+        expression = isinstance(self.thrust_from, ThrustFromExpression)
+        if not expression and not self.thrust_source:
+            # As ``Field(min_length=1)`` says it.
+            errors.append(
+                InitErrorDetails(
+                    type="too_short",
+                    loc=("thrust_source",),
+                    input=self.thrust_source,
+                    ctx={
+                        "field_type": "List",
+                        "min_length": 1,
+                        "actual_length": 0,
+                    },
+                )
+            )
+        if expression and self.burn_time is None:
+            message = (
+                "A thrust given as an expression needs a burn time: RocketPy "
+                "reads the expression over the burn, from its start to its "
+                "end. Give the burn time."
+            )
+            errors.append(
+                InitErrorDetails(
+                    type=PydanticCustomError(
+                        "missing", "{error}", {"error": message}
+                    ),
+                    loc=("burn_time",),
+                    input=None,
+                )
+            )
+        if errors:
+            raise ValidationError.from_exception_data(
+                type(self).__name__, errors
+            )
+        return self
 
     @model_validator(mode="after")
     def _required_for_kind(self):
