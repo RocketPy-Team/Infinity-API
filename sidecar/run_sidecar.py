@@ -40,6 +40,7 @@ def build_sidecar_app():
         motor,
         motor_tools,
         rocket,
+        rocket_tools,
         simulations,
     )
 
@@ -64,6 +65,7 @@ def build_sidecar_app():
         cases.router,
         environment_tools.router,
         motor_tools.router,
+        rocket_tools.router,
         console.router,
         health.router,
     ):

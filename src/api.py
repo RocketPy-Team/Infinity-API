@@ -22,6 +22,7 @@ from src.routes import (
     motor,
     motor_tools,
     rocket,
+    rocket_tools,
     simulations,
 )
 from src.middleware import RocketPyGZipMiddleware
@@ -43,6 +44,7 @@ rest_app.include_router(simulations.router)
 rest_app.include_router(cases.router)
 rest_app.include_router(environment_tools.router)
 rest_app.include_router(motor_tools.router)
+rest_app.include_router(rocket_tools.router)
 rest_app.include_router(console.router)
 rest_app.include_router(health.router)
 
