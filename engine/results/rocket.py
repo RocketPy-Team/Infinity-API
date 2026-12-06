@@ -1,6 +1,6 @@
 """What the Rocket page asks of the engine, and what it gets back: the
 rocket's figures, its curves against time from burn start to burn out, its
-aerodynamics against Mach number, the centre of pressure of each of its
+aerodynamics against Mach number, the center of pressure of each of its
 lifting parts, and what the app needs to draw it to scale with its motor.
 
 The rocket is built with its motor as a flight builds them (the motor by
@@ -17,7 +17,7 @@ from. Margins are in calibres (the rocket's diameter) and are positive for a
 stable rocket, whichever way the axis runs.
 
 "Ignition" is the motor's burn start time and "burnout" its burn out time.
-RocketPy works the centre of pressure and the margins out for the rocket
+RocketPy works the center of pressure and the margins out for the rocket
 after burnout (its ``stability_phase``, "power_off"): a part active only
 while the motor burns, or that starts the flight switched off, is left out
 of them, during the burn too.
@@ -30,11 +30,16 @@ import warnings
 from typing import Callable, Literal, Optional
 
 import numpy as np
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+from pydantic_core import InitErrorDetails
 
+from engine.builders.expressions import FLOW_VARIABLES
 from engine.results.motor import (
+    FiniteFloat,
     Samples,
     _parts_span,
+    _raised,
+    _refusal,
     _samples,
     _value,
     _why,
@@ -45,6 +50,7 @@ from engine.specs.common import (
     Id,
     Problem,
     SpecModel,
+    check_names,
     code_name,
     problem,
 )
@@ -73,6 +79,66 @@ class RocketProfileRequest(SpecModel):
     rocket: RocketSpec
     motor: MotorSpec
     points: int = Field(200, ge=2, le=2000)
+
+
+# The most points a coefficient's expression is read at in one request.
+COEFFICIENT_POINTS = 2000
+
+
+class CoefficientPointsRequest(SpecModel):
+    """A coefficient's expression a person typed, to be read at points for
+    a plot of it, on a surface with ``controls`` (none for the model of the
+    whole rocket). Each of ``points`` gives the value of each of
+    ``variables``, in their order: RocketPy's names for a coefficient's
+    variables (``alpha``, ``mach`` and the rest) and the controls. A
+    variable the expression uses that is not among them is taken as 0.
+    With no points the answer only says what the expression uses."""
+
+    text: str
+    controls: list[str] = Field(default_factory=list)
+    variables: list[str] = Field(default_factory=list)
+    # 0 to 2000 rows, each as long as ``variables``.
+    points: list[list[FiniteFloat]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _points_of_the_variables(self):
+        errors: list[InitErrorDetails] = []
+
+        def refuse(field: str, message: str) -> None:
+            errors.append(_refusal(field, getattr(self, field), message))
+
+        try:
+            check_names(self.controls, "control")
+        except ValueError as error:
+            refuse("controls", str(error))
+        known = (*FLOW_VARIABLES, *self.controls)
+        unknown = [name for name in self.variables if name not in known]
+        if unknown:
+            refuse(
+                "variables",
+                f"'{unknown[0]}' is neither a variable of a coefficient nor "
+                f"one of the controls: the variables are "
+                f"{', '.join(FLOW_VARIABLES)} and the controls.",
+            )
+        elif len(set(self.variables)) != len(self.variables):
+            refuse("variables", "Each variable must be named only once.")
+        if len(self.points) > COEFFICIENT_POINTS:
+            refuse(
+                "points",
+                f"Give at most {COEFFICIENT_POINTS} points to read the "
+                f"expression at: {len(self.points)} are too many.",
+            )
+        width = len(self.variables)
+        for k, row in enumerate(self.points):
+            if len(row) != width:
+                refuse(
+                    "points",
+                    f"Each point needs {width} "
+                    f"{'value' if width == 1 else 'values'}, one per "
+                    f"variable: point {k + 1} has {len(row)}.",
+                )
+                break
+        return _raised(self, errors)
 
 
 # ---- the profile ----
@@ -121,7 +187,7 @@ class RocketFigures(BaseModel):
     # rocket's cross section (RocketPy's ``total_lift_coeff_der``).
     total_lift_coeff_der: float
 
-    # Calibres: from the centre of mass to the centre of pressure at Mach 0,
+    # Calibres: from the center of mass to the center of pressure at Mach 0,
     # over the rocket's diameter (RocketPy's ``static_margin``). None when
     # nothing makes lift.
     static_margin_at_ignition: Optional[float]
@@ -131,7 +197,7 @@ class RocketFigures(BaseModel):
     static_margin_at_ignition_percent_of_length: Optional[float]
     static_margin_at_burn_out_percent_of_length: Optional[float]
     # False when the rocket is not the same in every plane through its axis
-    # (RocketPy's ``is_axisymmetric``): the centre of pressure and the margins
+    # (RocketPy's ``is_axisymmetric``): the center of pressure and the margins
     # above are then those of the pitch plane, and the yaw plane's static
     # margins (RocketPy's ``static_margin_yaw``) are given here; None for an
     # axisymmetric rocket, whose two planes are the same.
@@ -156,8 +222,8 @@ class RocketFigures(BaseModel):
     average_thrust_to_weight: Optional[float]
 
     # kg m^2, of the rocket with its motor and the propellant left, about
-    # the centre of dry mass (where RocketPy takes them, not about the
-    # centre of mass at that time): I_11 across the axis (I_22 is the same
+    # the center of dry mass (where RocketPy takes them, not about the
+    # center of mass at that time): I_11 across the axis (I_22 is the same
     # for a rocket given so), I_33 about it (RocketPy's ``I_11``, ``I_33``).
     I_11_at_ignition: Optional[float]
     I_11_at_burn_out: Optional[float]
@@ -183,7 +249,7 @@ class RocketCurves(BaseModel):
     # holds at 200 times from 0 s to burn out and interpolates between
     # them). None when nothing makes lift.
     static_margin: Optional[Samples]
-    # kg m^2, about the centre of dry mass (RocketPy's ``I_11``, ``I_33``).
+    # kg m^2, about the center of dry mass (RocketPy's ``I_11``, ``I_33``).
     I_11: Optional[Samples]
     I_33: Optional[Samples]
     # kg: the propellant's mass times the dry mass over their sum
@@ -197,20 +263,25 @@ class RocketCurves(BaseModel):
 class RocketAerodynamics(BaseModel):
     """Against ``mach``: ``points`` Mach numbers evenly spaced from 0 to 2
     (``MACH_RANGE``), every list as long as ``mach``. A value is None at a
-    Mach number where RocketPy gives no finite one, and the centre of
+    Mach number where RocketPy gives no finite one, and the center of
     pressure and the margins are None where nothing makes lift."""
 
     mach: list[float]
     # Position, m (RocketPy's ``cp_position``).
     center_of_pressure: Optional[Samples]
-    # Calibres, at zero angle of attack, with the centre of mass at ignition
+    # Calibres, at zero angle of attack, with the center of mass at ignition
     # and at burnout (RocketPy's ``stability_margin``, of Mach and time).
     stability_margin_at_ignition: Optional[Samples]
     stability_margin_at_burn_out: Optional[Samples]
-    # The drag coefficients the flight uses, as RocketPy holds them
-    # (``power_off_drag``, ``power_on_drag``): the spec's curves, held at
-    # their ends past them, or 0 when whole-rocket aerodynamics replace
-    # them.
+    # The drag coefficients the flight uses at zero angle of attack, after
+    # burnout and while the motor burns: RocketPy's own curves
+    # (``power_off_drag``, ``power_on_drag``: the spec's, held at their ends
+    # past them, and 0 when whole-rocket aerodynamics replace them), plus
+    # the axial force coefficient of every surface that gives one (the
+    # whole-rocket aerodynamics, a generic surface) and is active then,
+    # brought to the rocket's cross section. Controls are at the values
+    # they start at, the rates and the Reynolds number at 0. Air brakes
+    # are not counted: what they add is theirs to set in flight.
     power_off_drag: Optional[Samples]
     power_on_drag: Optional[Samples]
     # 1/rad, referenced to the rocket's cross section (RocketPy's
@@ -221,7 +292,10 @@ class RocketAerodynamics(BaseModel):
 class SurfaceProfile(BaseModel):
     """One aerodynamic part that makes lift, as RocketPy counts it: a nose
     cone, a fin set, a tail, control fins, a generic surface, air brakes
-    that make lift, and the whole-rocket aerodynamics."""
+    that make lift, and the whole-rocket aerodynamics. A fin set of 1 or 2
+    fins, which RocketPy holds as single fins, is one entry: its lift is
+    theirs added up, its center of pressure theirs weighted by their lift in
+    both planes."""
 
     # The part's id; None for the whole-rocket aerodynamics of the spec's
     # ``aerodynamics``.
@@ -229,7 +303,7 @@ class SurfaceProfile(BaseModel):
     name: str
     # The part's ``kind``; "aerodynamics" for the whole-rocket aerodynamics.
     kind: str
-    # Its centre of pressure at Mach 0 on the rocket, m (the point RocketPy
+    # Its center of pressure at Mach 0 on the rocket, m (the point RocketPy
     # adds into the rocket's, as its own print of the rocket gives it).
     center_of_pressure: float
     # How fast its normal force coefficient grows with the angle of attack,
@@ -237,7 +311,7 @@ class SurfaceProfile(BaseModel):
     # parts' values add up to the rocket's ``total_lift_coeff_der``. A tail
     # that narrows towards the back gives a negative one.
     lift_coeff_der: float
-    # False for a part RocketPy leaves out of the centre of pressure and
+    # False for a part RocketPy leaves out of the center of pressure and
     # the margins: one active only while the motor burns, or that starts
     # the flight switched off.
     counted_in_stability: bool
@@ -284,7 +358,7 @@ class RocketDrawing(BaseModel):
     center_of_pressure: Optional[float]
     # What the drawing covers: the parts RocketPy measures its length from
     # (nose cones, fins, tails), the other aerodynamic parts' positions, the
-    # rail buttons, the motor, and the centres above.
+    # rail buttons, the motor, and the centers above.
     extent: AxialExtent
 
 
@@ -301,6 +375,22 @@ class RocketProfile(ApiBaseView):
     # In the order RocketPy holds them (the spec's order of the parts).
     surfaces: list[SurfaceProfile] = Field(default_factory=list)
     drawing: RocketDrawing
+
+
+class CoefficientPoints(ApiBaseView):
+    """A coefficient's expression read at points: each row is a point, the
+    value of each of the request's ``variables``, followed by the
+    expression's value there, in the order of the points. ``used`` is what
+    the expression uses: RocketPy's variables in RocketPy's order, then
+    the controls. A point with no finite value is left out, and a warning
+    on ``text`` says where the first is and why. An expression that cannot
+    be read, or has no value at any point, is an error on ``text``; there
+    are no rows then, and nothing is used of one that cannot be read."""
+
+    message: str = "Expression read"
+    problems: list[Problem] = Field(default_factory=list)
+    rows: list[list[float]] = Field(default_factory=list)
+    used: list[str] = Field(default_factory=list)
 
 
 # ---- the profile, worked out ----
@@ -486,10 +576,54 @@ def rocket_aerodynamics(
         ),
         stability_margin_at_ignition=margin(start),
         stability_margin_at_burn_out=margin(out),
-        power_off_drag=_samples(lambda: rocket.power_off_drag, machs),
-        power_on_drag=_samples(lambda: rocket.power_on_drag, machs),
+        power_off_drag=_drag(rocket, "power_off", machs),
+        power_on_drag=_drag(rocket, "power_on", machs),
         total_lift_coeff_der=lift,
     )
+
+
+def _drag(rocket, phase: str, machs: np.ndarray) -> Optional[Samples]:
+    """The drag coefficient of ``rocket`` at zero angle of attack in
+    ``phase`` ("power_off" or "power_on"), at ``machs``: RocketPy's drag
+    curve of that phase plus the axial force coefficients of the surfaces
+    active in it (see ``RocketAerodynamics``)."""
+    from rocketpy import AirBrakes
+
+    curve = _samples(lambda: getattr(rocket, f"{phase}_drag"), machs)
+    if curve is None:
+        return None
+    total = list(curve)
+    for surface, _ in rocket.aerodynamic_surfaces:
+        axial = getattr(surface, "cA", None)
+        if (
+            axial is None
+            or isinstance(surface, AirBrakes)
+            or not getattr(surface, "active", True)
+            or getattr(surface, "active_during", "always")
+            not in ("always", phase)
+        ):
+            continue
+        try:
+            names = list(surface.independent_vars)
+            defaults = dict(getattr(surface, "control_defaults", None) or {})
+            at = [float(defaults.get(name, 0.0)) for name in names]
+            mach = names.index("mach")
+            scale = float(surface.reference_area) / float(rocket.area)
+        except Exception:  # noqa: BLE001 - a surface that is not read so
+            continue
+
+        def added(value: float, at=at, mach=mach, axial=axial) -> float:
+            at[mach] = value
+            return float(axial(*at))
+
+        more = _pointwise(added, machs)
+        if more is None:
+            continue
+        total = [
+            None if value is None or extra is None else value + scale * extra
+            for value, extra in zip(total, more)
+        ]
+    return total
 
 
 def rocket_surfaces(spec: RocketSpec, rocket, scope) -> list[SurfaceProfile]:
@@ -501,6 +635,9 @@ def rocket_surfaces(spec: RocketSpec, rocket, scope) -> list[SurfaceProfile]:
     parts = _parts_by_object(spec, scope)
     counted = {id(surface) for surface, _ in stability_surfaces(rocket)}
     found: list[SurfaceProfile] = []
+    # A fin set of 1 or 2 fins is one entry, at its first fin: by part id,
+    # that entry and the lift its center of pressure is weighted by so far.
+    fin_sets: dict[str, tuple[int, float]] = {}
     for surface, position in rocket.aerodynamic_surfaces:
         factor = surface.reference_area / rocket.area
         pitch = _value(
@@ -521,6 +658,27 @@ def rocket_surfaces(spec: RocketSpec, rocket, scope) -> list[SurfaceProfile]:
         if center is None:
             continue
         part = parts.get(id(surface))
+        if part is not None and part.kind == "fins":
+            # Its fins have the same shape at the same position: they differ
+            # in their share of each plane, and in the cant angle's shift.
+            weight = abs(pitch or 0) + abs(yaw or 0)
+            if part.id in fin_sets:
+                index, before = fin_sets[part.id]
+                kept = found[index]
+                found[index] = kept.model_copy(
+                    update={
+                        "center_of_pressure": (
+                            kept.center_of_pressure * before + center * weight
+                        )
+                        / (before + weight),
+                        "lift_coeff_der": kept.lift_coeff_der + (pitch or 0),
+                        "counted_in_stability": kept.counted_in_stability
+                        or id(surface) in counted,
+                    }
+                )
+                fin_sets[part.id] = (index, before + weight)
+                continue
+            fin_sets[part.id] = (len(found), weight)
         found.append(
             SurfaceProfile(
                 id=part.id if part is not None else None,
@@ -615,7 +773,7 @@ def rocket_warnings(
     by_parts = spec.aerodynamics.kind == "parts"
     if figures.center_of_pressure is None:
         warn(
-            "Nothing on the rocket makes lift, so it has no centre of "
+            "Nothing on the rocket makes lift, so it has no center of "
             "pressure and no static margin: add a nose cone and a fin set."
         )
     else:
@@ -629,7 +787,7 @@ def rocket_warnings(
         if by_parts and not kinds & steadying:
             warn(
                 "The rocket has no fins and no tail, so nothing behind its "
-                "centre of mass holds it straight: add a fin set."
+                "center of mass holds it straight: add a fin set."
             )
         unstable = [
             (when, value)
@@ -654,15 +812,15 @@ def rocket_warnings(
                     f"then"
                 )
             warn(
-                f"The rocket is unstable {said}, so its centre of pressure "
-                "is ahead of its centre of mass. Move the centre of mass "
-                "forward (mass in the nose) or the centre of pressure back "
+                f"The rocket is unstable {said}, so its center of pressure "
+                "is ahead of its center of mass. Move the center of mass "
+                "forward (mass in the nose) or the center of pressure back "
                 "(larger fins, or fins further back)."
             )
         if not figures.axisymmetric:
             warn(
                 "The rocket is not the same in every plane through its "
-                "axis, so its centre of pressure and its margins here are "
+                "axis, so its center of pressure and its margins here are "
                 "those of the pitch plane; the figures give the yaw "
                 "plane's static margins beside them."
             )
@@ -674,7 +832,7 @@ def rocket_warnings(
         if getattr(part, "active_during", "always") == "power_on":
             warn(
                 f"{part.name} acts only while the motor burns, so RocketPy "
-                "leaves it out of the centre of pressure and the margins, "
+                "leaves it out of the center of pressure and the margins, "
                 "which are those of the rocket after burnout.",
                 part=part.id,
                 field="active_during",
@@ -682,7 +840,7 @@ def rocket_warnings(
         else:
             warn(
                 f"{part.name} starts the flight switched off, so RocketPy "
-                "leaves it out of the centre of pressure and the margins.",
+                "leaves it out of the center of pressure and the margins.",
                 part=part.id,
                 field="active",
             )
@@ -736,7 +894,7 @@ def _ahead_of_the_nose(
             problem(
                 "rocket",
                 said(
-                    "The centre of mass without the motor",
+                    "The center of mass without the motor",
                     spec.center_of_mass_without_motor,
                     "it",
                 ),
@@ -787,14 +945,18 @@ def _axial_positions(part) -> list[tuple[str, float]]:
 def _parts_by_object(spec: RocketSpec, scope) -> dict:
     """The part of ``spec`` each RocketPy object built for it came from, by
     the object's ``id``. Control fins stand in for the fin set they turn,
-    whose name leads to them too: they are kept as the control fins."""
+    whose name leads to them too: they are kept as the control fins. A fin
+    set of 1 or 2 fins is built as a tuple of single fins: each fin is
+    kept."""
     turned = {part.fins for part in spec.parts if part.kind == "control_fins"}
     found = {}
     for part in spec.parts:
         name = code_name(part.name)
         if part.id in turned or name not in scope.parts:
             continue
-        found[id(getattr(scope.parts, name))] = part
+        built = getattr(scope.parts, name)
+        for each in built if isinstance(built, tuple) else (built,):
+            found[id(each)] = part
     return found
 
 
@@ -820,7 +982,7 @@ def _surfaces_reach(rocket) -> list[float]:
 
 def _lifts(rocket, mach: float) -> bool:
     """Whether anything on ``rocket`` makes lift at ``mach``: without it
-    RocketPy keeps 0 m as the centre of pressure, which is no position."""
+    RocketPy keeps 0 m as the center of pressure, which is no position."""
     slope = _value(lambda: rocket.total_lift_coeff_der.get_value(mach))
     return slope is not None and abs(slope) > _NO_LIFT
 

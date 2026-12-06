@@ -139,6 +139,16 @@ class OscillationSummary(BaseModel):
 class StabilitySummary(BaseModel):
     pitch: MarginSummary = Field(default_factory=MarginSummary)
     yaw: MarginSummary = Field(default_factory=MarginSummary)
+    axisymmetric: Optional[bool] = Field(
+        default=None,
+        description=(
+            "Whether the rocket behaves the same in every plane through its "
+            "axis (RocketPy's ``Rocket.is_axisymmetric``). The yaw margins "
+            "then equal the pitch ones, and the total angle of attack says "
+            "all there is; for a rocket that is not, the partial angle of "
+            "attack and the sideslip angle are read apart."
+        ),
+    )
     pitch_oscillation_at_rail_departure: Optional[OscillationSummary] = None
     pitch_oscillation_at_max_dynamic_pressure: Optional[OscillationSummary] = (
         None
@@ -603,11 +613,21 @@ def _oscillation(flight, time) -> Optional[OscillationSummary]:
     )
 
 
+def _axisymmetric(flight) -> Optional[bool]:
+    """RocketPy's word on whether the rocket is the same in every plane
+    through its axis; ``None`` where it does not say."""
+    try:
+        return bool(flight.rocket.is_axisymmetric)
+    except _MISSING:
+        return None
+
+
 def _stability(flight) -> StabilitySummary:
     rail_time = float(flight.out_of_rail_time) if _left_rail(flight) else None
     return StabilitySummary(
         pitch=_margins(flight, "pitch"),
         yaw=_margins(flight, "yaw"),
+        axisymmetric=_axisymmetric(flight),
         pitch_oscillation_at_rail_departure=_oscillation(flight, rail_time),
         pitch_oscillation_at_max_dynamic_pressure=_oscillation(
             flight, _read(lambda: flight.max_dynamic_pressure_time)

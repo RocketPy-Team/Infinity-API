@@ -62,12 +62,14 @@ class ThrustFileRequest(SpecModel):
 class TableFileRequest(SpecModel):
     """A table file the app read itself (.csv, or any text of rows of
     numbers separated by commas): its name, its text, and how many numbers
-    each row holds (2 for a value against time or a profile, 3 for a
-    density against temperature and pressure)."""
+    each row holds: 2 for a value against time or a profile, 3 for a
+    density against temperature and pressure, up to 12 for a coefficient
+    against several variables. Left out, every row holds as many as the
+    first, 2 at least."""
 
     name: str = Field(min_length=1)
     text: str
-    columns: Literal[2, 3]
+    columns: Optional[int] = Field(None, ge=2, le=12)
 
 
 FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
@@ -88,6 +90,8 @@ class ExpressionPointsRequest(SpecModel):
     - ``"time"``, of ``t`` in s: read at ``points`` (2 to 500) times evenly
       spaced from ``start`` to ``end`` (both included), ``end`` after
       ``start``;
+    - ``"mach"``, of the Mach number ``M`` (a rocket's drag coefficient):
+      read as one of the time is, ``start`` and ``end`` being Mach numbers;
     - ``"state"``, of ``T`` in K and ``p`` in Pa: read at every one of
       ``temperatures`` (1 to 60 of them) at every one of ``pressures`` (1
       to 6).
@@ -95,8 +99,8 @@ class ExpressionPointsRequest(SpecModel):
     The fields of the other kind are refused, each on its field."""
 
     text: str
-    of: Literal["time", "state"]
-    # "time" only, s.
+    of: Literal["time", "state", "mach"]
+    # "time" (s) and "mach" only.
     start: Optional[FiniteFloat] = None
     end: Optional[FiniteFloat] = None
     points: int = 100
@@ -107,10 +111,14 @@ class ExpressionPointsRequest(SpecModel):
     @model_validator(mode="before")
     @classmethod
     def _its_kind(cls, data):
-        if isinstance(data, dict) and data.get("of") not in ("time", "state"):
+        if isinstance(data, dict) and data.get("of") not in (
+            "time",
+            "state",
+            "mach",
+        ):
             message = (
                 'Say what the expression is of: "time" for an expression of '
-                't, or "state" for one of T and p.'
+                't, "mach" for one of M, or "state" for one of T and p.'
             )
             kind = "value_error" if "of" in data else "missing"
             raise ValidationError.from_exception_data(
@@ -135,13 +143,18 @@ class ExpressionPointsRequest(SpecModel):
                     f"too {'few' if given < fewest else 'many'}.",
                 )
 
-        if self.of == "time":
+        if self.of in ("time", "mach"):
+            what, where, unit = (
+                ("the time", "the times to read it at, in s", " s")
+                if self.of == "time"
+                else ("the Mach number", "the Mach numbers to read it at", "")
+            )
             for field in ("start", "end"):
                 if getattr(self, field) is None:
                     refuse(
                         field,
-                        f"An expression of the time needs the {field} of "
-                        "the times to read it at, in s.",
+                        f"An expression of {what} needs the {field} of "
+                        f"{where}.",
                         "missing",
                     )
             if (
@@ -151,15 +164,15 @@ class ExpressionPointsRequest(SpecModel):
             ):
                 refuse(
                     "end",
-                    f"The end ({self.end:g} s) must come after the start "
-                    f"({self.start:g} s).",
+                    f"The end ({self.end:g}{unit}) must come after the "
+                    f"start ({self.start:g}{unit}).",
                 )
             count("points", self.points)
             for field in ("temperatures", "pressures"):
                 if getattr(self, field) is not None:
                     refuse(
                         field,
-                        "An expression of the time is not read at "
+                        f"An expression of {what} is not read at "
                         f"{field}: remove them, or read it as an expression "
                         "of the temperature and the pressure.",
                     )
@@ -507,12 +520,14 @@ class ThrustPoints(ApiBaseView):
 
 class TablePoints(ApiBaseView):
     """The rows of a table file, each of ``columns`` numbers, ready for a
-    table of the spec. With an error among the problems the rows are
-    empty."""
+    table of the spec, and the names of its columns when its first line is
+    a header of names (trimmed), else None. With an error among the
+    problems the rows are empty."""
 
     message: str = "Table read"
     problems: list[Problem] = Field(default_factory=list)
     rows: list[list[float]] = Field(default_factory=list)
+    header: Optional[list[str]] = None
 
 
 class ExpressionPoints(ApiBaseView):
@@ -856,8 +871,8 @@ def motor_warnings(spec: MotorSpec, motor) -> list[Problem]:
     ):
         # ``GenericMotor`` takes a center of dry mass of 0 as not given.
         warn(
-            "The centre of dry mass is at 0 m, which RocketPy's generic "
-            "motor takes as not given: it puts it at the chamber's centre, "
+            "The center of dry mass is at 0 m, which RocketPy's generic "
+            "motor takes as not given: it puts it at the chamber's center, "
             f"{spec.chamber_position:g} m. Give it a position other than "
             "0, a very small one if it is at the origin.",
             "center_of_dry_mass_position",

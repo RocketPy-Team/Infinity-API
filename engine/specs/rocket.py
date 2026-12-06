@@ -10,18 +10,28 @@ as ``code``; what each piece of code defines is in 14.4.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
-from typing import Annotated, Literal, Optional, Union
+from typing import Annotated, Literal, Optional, Sequence, Union
 
 from pydantic import (
+    PositiveFloat,
     Discriminator,
     Field,
     StringConstraints,
     Tag,
+    ValidationError,
     field_validator,
     model_validator,
 )
+from pydantic_core import InitErrorDetails, PydanticCustomError
 
+from engine.builders.expressions import (
+    OF_MACH,
+    coefficient_lead,
+    coefficient_problems,
+    expression_problems,
+)
 from engine.specs.common import (
     Curve1D,
     Id,
@@ -37,6 +47,9 @@ from engine.specs.common import (
     check_unique,
     code_name,
 )
+
+# What the messages about a drag expression start with.
+DRAG_EXPRESSION = "The drag expression"
 
 # A position along the rocket's axis, in m in the rocket's coordinate system,
 # or a point (x, y, z) in it.
@@ -146,12 +159,19 @@ class Airfoil(SpecModel):
     unit: Literal["radians", "degrees"]
 
 
+def _plural(what: str) -> str:
+    return "radii" if what == "radius" else f"{what}s"
+
+
 class _FinSet(_Part):
-    """What the three fin sets share. ``n`` is more than 2, as RocketPy's
-    ``add_*_fins`` require (one or two fins are added one by one there)."""
+    """What the three fin sets share. A set of 3 fins or more is RocketPy's
+    ``add_*_fins``, evenly spaced with one cant angle. RocketPy's sets refuse
+    fewer: a set of 1 or 2 is built as that many single fins. So is any set
+    that gives ``angular_positions`` or ``cant_angles``, which place and cant
+    each fin on its own."""
 
     kind: Literal["fins"] = "fins"
-    n: int = Field(ge=3)
+    n: int = Field(ge=1)
     # Position of the root chord's leading edge.
     position: float
     # In degrees.
@@ -160,6 +180,74 @@ class _FinSet(_Part):
     radius: Optional[float] = Field(None, gt=0)
     # None: flat plates.
     airfoil: Optional[Airfoil] = None
+    # One entry per fin, in degrees, for fins built one by one: where each is
+    # around the rocket (RocketPy's ``angular_position``). None: evenly
+    # spaced from 0, [0] for one fin, [0, 180] for two.
+    angular_positions: Optional[list[float]] = None
+    # One entry per fin, in degrees, for fins built one by one. None: each
+    # has ``cant_angle``.
+    cant_angles: Optional[list[float]] = None
+    # One entry per fin, in m, for fins built one by one: the body's radius
+    # where each fin stands. None, or a None entry: ``radius``, and the
+    # rocket's when that is None too.
+    radii: Optional[list[Optional[PositiveFloat]]] = None
+
+    @model_validator(mode="after")
+    def _one_by_one(self):
+        """``angular_positions`` and ``cant_angles`` have one entry per fin. The first wrong one is refused on
+        its field."""
+        for field, what in (
+            ("angular_positions", "angular position"),
+            ("cant_angles", "cant angle"),
+            ("radii", "radius"),
+        ):
+            given = getattr(self, field)
+            if given is None:
+                continue
+            if len(given) != self.n:
+                fins = "1 fin" if self.n == 1 else f"{self.n} fins"
+                message = (
+                    f"The set has {fins}, so it needs {self.n} "
+                    f"{what if self.n == 1 else _plural(what)}, one per fin; "
+                    f"{len(given)} given."
+                )
+            else:
+                continue
+            raise ValidationError.from_exception_data(
+                type(self).__name__,
+                [
+                    InitErrorDetails(
+                        type=PydanticCustomError(
+                            "value_error", "{error}", {"error": message}
+                        ),
+                        loc=(field,),
+                        input=given,
+                    )
+                ],
+            )
+        return self
+
+    @property
+    def one_by_one(self) -> bool:
+        """Whether the fins are built as single fins: 1 or 2 always are, and
+        a set of 3 or more is when each fin's place or cant is given."""
+        return (
+            self.n <= 2
+            or self.angular_positions is not None
+            or self.cant_angles is not None
+            or self.radii is not None
+        )
+
+    def fins_around(self) -> list[tuple[float, float]]:
+        """(angular position, cant angle) of each fin of a set of 1 or 2, in
+        degrees, the defaults filled in."""
+        positions = self.angular_positions
+        if positions is None:
+            positions = [360 * i / self.n for i in range(self.n)]
+        cants = self.cant_angles
+        if cants is None:
+            cants = [self.cant_angle] * self.n
+        return list(zip(positions, cants))
 
 
 class TrapezoidalFinsPart(_FinSet):
@@ -238,12 +326,64 @@ class RailButtonsPart(_Part):
 # Generic surface
 
 
-# RocketPy's coefficient names: the body-frame forces cN, cY, cA, or the
+# RocketPy's coefficient names, of either model. The generic model
+# (``GenericSurface``) takes the body-frame forces cN, cY, cA, or the
 # wind-frame cL, cQ, cD; the moments cm, cn, cl; and a rate derivative, a
-# body-frame name followed by _p, _q or _r, such as cm_q.
+# body-frame name followed by _p, _q or _r, such as cm_q. The linear model
+# (``LinearGenericSurface``) takes derivatives: a force or moment name
+# followed by _0, _alpha, _beta, _p, _q or _r, such as cN_alpha or cD_0.
 CoefficientName = Annotated[
-    str, StringConstraints(pattern=r"^(c[NYALQDmnl]|c[NYAmnl]_[pqr])$")
+    str, StringConstraints(pattern=r"^c[NYALQDmnl](_(0|alpha|beta|p|q|r))?$")
 ]
+_GENERIC_NAME = re.compile(r"^(c[NYALQDmnl]|c[NYAmnl]_[pqr])$")
+_LINEAR_NAME = re.compile(r"^c[NYALQDmnl]_(0|alpha|beta|p|q|r)$")
+
+
+def _check_model(coefficients: dict, linear: bool, axisymmetric: bool):
+    """The coefficient names are those of the model chosen, and only the
+    linear model is axisymmetric."""
+    if axisymmetric and not linear:
+        raise ValueError(
+            "Only the linear model (LinearGenericSurface) can be "
+            "axisymmetric: choose it, or leave axisymmetric out."
+        )
+    if linear:
+        model, takes, other = (
+            "the linear model (LinearGenericSurface)",
+            "derivatives such as cN_alpha or cA_0",
+            "the generic model",
+        )
+    else:
+        model, takes, other = (
+            "the generic model (GenericSurface)",
+            "coefficients such as cN or cm_q",
+            "the linear model",
+        )
+    pattern = _LINEAR_NAME if linear else _GENERIC_NAME
+    wrong = sorted(name for name in coefficients if not pattern.match(name))
+    if wrong:
+        raise ValueError(
+            f"{', '.join(wrong)}: {model} is chosen, which takes {takes}. "
+            f"Rename them, or choose {other}."
+        )
+
+
+# RocketPy's names for how a table of points is read between them, and
+# outside them.
+Interpolation = Literal[
+    "linear",
+    "polynomial",
+    "akima",
+    "spline",
+    "shepard",
+    "rbf",
+    "nearest",
+    "slinear",
+    "cubic",
+    "quintic",
+    "pchip",
+]
+Extrapolation = Literal["constant", "natural", "zero"]
 
 
 class CoefficientTable(SpecModel):
@@ -257,6 +397,14 @@ class CoefficientTable(SpecModel):
     variables: list[str] = Field(min_length=1)
     points: list[list[float]] = Field(min_length=1)
     source: Optional[SourceFile] = None
+    # How the table is read between its points. None: linear. Which methods
+    # suit a table follows its shape: one variable (linear, akima, spline,
+    # polynomial), several on a regular grid (linear, nearest, slinear,
+    # cubic, quintic, pchip), several scattered (linear, shepard, rbf).
+    interpolation: Optional[Interpolation] = None
+    # What the table gives outside its points. None: constant, the value at
+    # the nearest end; natural keeps following the curve; zero gives 0.
+    extrapolation: Optional[Extrapolation] = None
 
     @model_validator(mode="after")
     def _row_width(self):
@@ -269,18 +417,97 @@ class CoefficientTable(SpecModel):
         return self
 
 
-# A coefficient: a constant, or a table.
-Coefficient = Union[float, CoefficientTable]
+class CoefficientExpression(SpecModel):
+    """A coefficient written as an expression, such as ``0.4 + 0.1 *
+    mach**2`` or ``2 * alpha if mach < 1 else 1.5 * alpha``, which
+    ``engine.builders.expressions`` reads (never as code) and RocketPy takes
+    as a function of the variables it uses. It may use RocketPy's names for
+    a coefficient's variables (``alpha``, ``mach`` and the rest, see
+    ``FLOW_VARIABLES`` there) and the surface's controls, so the surface it
+    is a coefficient of checks it."""
+
+    # 1 to 500 characters, the spaces around it not counted.
+    expression: str
+
+
+def _coefficient_form(value: object) -> Optional[str]:
+    """Which form a coefficient is given in, from its shape: a number, an
+    object with ``variables`` and ``points``, or one with ``expression``;
+    None for anything else, which is refused with one plain message. Text
+    is read as a number, as pydantic reads it."""
+    if isinstance(value, CoefficientExpression):
+        return "expression"
+    if isinstance(value, CoefficientTable):
+        return "table"
+    if isinstance(value, (int, float, str)):
+        return "number"
+    if isinstance(value, dict):
+        if "expression" in value:
+            return "expression"
+        if "variables" in value or "points" in value:
+            return "table"
+    return None
+
+
+# A coefficient: a constant, a table, or an expression.
+Coefficient = Annotated[
+    Union[
+        Annotated[float, Tag("number")],
+        Annotated[CoefficientTable, Tag("table")],
+        Annotated[CoefficientExpression, Tag("expression")],
+    ],
+    Discriminator(
+        _coefficient_form,
+        custom_error_type="coefficient_form",
+        custom_error_message="Input should be a number, a table (with "
+        "variables and points) or an expression (with expression).",
+    ),
+]
+
+
+def _check_expressions(
+    model, coefficients: dict, controls: Sequence[str]
+) -> None:
+    """Each coefficient given as an expression uses only what it may: the
+    variables of a coefficient and ``controls``. The first problem found is
+    raised on that coefficient, ``coefficients.<name>``."""
+    for name, value in coefficients.items():
+        if not isinstance(value, CoefficientExpression):
+            continue
+        problems = coefficient_problems(
+            value.expression, controls, coefficient_lead(name)
+        )
+        if problems:
+            raise ValidationError.from_exception_data(
+                type(model).__name__,
+                [
+                    InitErrorDetails(
+                        type=PydanticCustomError(
+                            "value_error", "{error}", {"error": problems[0]}
+                        ),
+                        loc=("coefficients", name),
+                        input=value.expression,
+                    )
+                ],
+            )
 
 
 class GenericSurfacePart(_Part, _Controllable):
-    """RocketPy's ``GenericSurface``, added with ``add_surfaces``."""
+    """RocketPy's ``GenericSurface``, or with ``linear`` its
+    ``LinearGenericSurface``, added with ``add_surfaces``."""
 
     kind: Literal["generic_surface"] = "generic_surface"
     reference_area: float = Field(gt=0)
     reference_length: float = Field(gt=0)
+    # The length of the Reynolds number the coefficients are given against.
+    # None: the reference length.
+    reynolds_length: Optional[float] = Field(None, gt=0)
     # Any coefficient left out is 0.
     coefficients: dict[CoefficientName, Coefficient]
+    # True: the linear model, whose coefficients are derivatives.
+    linear: bool = False
+    # The linear model's: the yaw plane is filled in from the pitch plane.
+    axisymmetric: bool = False
     # Where the forces act and the moments are taken about, from the
     # surface's position, z towards the nose.
     center_of_pressure: Vector3 = (0.0, 0.0, 0.0)
@@ -289,6 +516,12 @@ class GenericSurfacePart(_Part, _Controllable):
     position: Optional[AxialOrPoint] = None
     active_during: ActiveDuring = "always"
     active: bool = True
+
+    @model_validator(mode="after")
+    def _the_model(self):
+        _check_model(self.coefficients, self.linear, self.axisymmetric)
+        _check_expressions(self, self.coefficients, self.controls)
+        return self
 
 
 # Parachute
@@ -657,17 +890,34 @@ class PartsAerodynamics(SpecModel):
 
 class CoefficientsAerodynamics(SpecModel):
     """A model of the whole rocket, RocketPy's ``add_full_body_aerodynamics``:
-    a ``GenericSurface`` with these coefficients, referenced to the rocket's
-    cross section and diameter."""
+    a ``GenericSurface``, or with ``linear`` a ``LinearGenericSurface``, with
+    these coefficients, referenced to the rocket's cross section and
+    diameter."""
 
     kind: Literal["coefficients"] = "coefficients"
-    file: SourceFile
+    # The file the model came from, when it came from one. Each coefficient
+    # given as a table keeps its own.
+    file: Optional[SourceFile] = None
     coefficients: dict[CoefficientName, Coefficient]
+    # True: the linear model, whose coefficients are derivatives.
+    linear: bool = False
+    # The linear model's: the yaw plane is filled in from the pitch plane.
+    axisymmetric: bool = False
     # True: the model replaces the parts' aerodynamics and the drag curves
     # (air brakes are kept). False: it is added to them.
     overwrite: bool = False
     # None: at the rocket's center of dry mass.
     position: Optional[float] = None
+    # The length of the Reynolds number the coefficients are given against.
+    # None: the rocket's diameter.
+    reynolds_length: Optional[float] = Field(None, gt=0)
+
+    @model_validator(mode="after")
+    def _the_model(self):
+        _check_model(self.coefficients, self.linear, self.axisymmetric)
+        # The model of the whole rocket has no controls.
+        _check_expressions(self, self.coefficients, ())
+        return self
 
 
 Aerodynamics = Annotated[
@@ -678,23 +928,35 @@ Aerodynamics = Annotated[
 
 class Eccentricity(SpecModel):
     """RocketPy's ``add_cm_eccentricity``, ``add_cp_eccentricity`` and
-    ``add_thrust_eccentricity``: (x, y) offsets in m. Moving the center of
-    mass moves the other two with it, so ``cm`` is not given with them."""
+    ``add_thrust_eccentricity``: (x, y) offsets in m. They are applied in
+    that order, as a script would call them: moving the center of mass moves
+    the other two the other way by the same amount, and each of those given
+    with it then takes its own value."""
 
     cm: Optional[tuple[float, float]] = None
     cp: Optional[tuple[float, float]] = None
     thrust: Optional[tuple[float, float]] = None
 
-    @model_validator(mode="after")
-    def _cm_alone(self):
-        if self.cm is not None and (
-            self.cp is not None or self.thrust is not None
-        ):
-            raise ValueError(
-                "A center of mass eccentricity sets the other two: give it "
-                "alone, or give the center of pressure and thrust ones."
-            )
-        return self
+
+class DragExpression(SpecModel):
+    """A drag coefficient written as an expression of the Mach number ``M``,
+    such as ``0.4 + 0.1 * M**2``, which ``engine.builders.expressions`` reads
+    (never as code) and RocketPy takes as a function of the Mach number."""
+
+    # 1 to 500 characters, the spaces around it not counted.
+    expression: str
+
+    @field_validator("expression")
+    @classmethod
+    def _an_expression(cls, value: str) -> str:
+        problems = expression_problems(value, OF_MACH, DRAG_EXPRESSION)
+        if problems:
+            raise ValueError(problems[0])
+        return value
+
+
+# A drag coefficient against Mach number: points, or an expression of M.
+Drag = Union[Curve1D, DragExpression]
 
 
 class RocketSpec(SpecModel):
@@ -714,8 +976,8 @@ class RocketSpec(SpecModel):
     )
     motor_position: float
     # Drag coefficient against Mach number.
-    power_off_drag: Curve1D
-    power_on_drag: Curve1D
+    power_off_drag: Drag
+    power_on_drag: Drag
     aerodynamics: Aerodynamics = Field(default_factory=PartsAerodynamics)
     eccentricity: Optional[Eccentricity] = None
     parts: list[Part] = Field(default_factory=list)

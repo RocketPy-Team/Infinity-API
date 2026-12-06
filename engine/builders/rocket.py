@@ -5,10 +5,15 @@ the order of the list, then the eccentricities and the whole-rocket
 aerodynamics. Every part built is registered in ``scope.parts`` under its code
 name, where the user's code finds it during the flight.
 
+A fin set of 1 or 2 fins, which RocketPy's fin sets refuse, is built as that
+many of RocketPy's individual fins, added one by one: its code name leads to
+the tuple of them, in order.
+
 Control fins turn a fin set: that set is built as one of RocketPy's individual
-fins, which ``ControlFins`` copies around the rocket, and the control fins are
-added in place of the set, which RocketPy would otherwise count twice. The
-names of both parts lead to the ``ControlFins``.
+fins, which ``ControlFins`` copies around the rocket (a set of 1 or 2 as its
+individual fins, which ``ControlFins`` takes as they are), and the control
+fins are added in place of the set, which RocketPy would otherwise count
+twice. The names of both parts lead to the ``ControlFins``.
 
 What RocketPy refuses becomes a problem on the part it was building (none for
 the rocket itself), on the field its message names when it names one. Every
@@ -24,6 +29,7 @@ import re
 from collections.abc import Iterator
 from typing import Optional
 
+import numpy as np
 from rocketpy import (
     Accelerometer,
     AirBrakes,
@@ -37,16 +43,27 @@ from rocketpy import (
     GenericSurface,
     GnssReceiver,
     Gyroscope,
+    LinearGenericSurface,
     Rocket,
     ThrustEffector,
     TrapezoidalFin,
 )
 
 from engine.builders.code import CodeScope, when_argument
+from engine.builders.expressions import (
+    OF_MACH,
+    ExpressionValueError,
+    coefficient_function,
+    coefficient_lead,
+    expression_function,
+)
 from engine.specs.common import BuildError, Problem, code_name, problem
 from engine.specs.rocket import (
+    DRAG_EXPRESSION,
+    DragExpression,
     AirBrakesPart,
     Airfoil,
+    CoefficientExpression,
     CoefficientTable,
     ContinuousControllerPart,
     ControlFinsPart,
@@ -60,6 +77,18 @@ from engine.specs.rocket import (
     TailPart,
     ThrustEffectorPart,
 )
+
+# A drag expression is read at this many Mach numbers, evenly spaced from 0
+# to the last, before RocketPy is given it.
+DRAG_CHECK_MACH = 5.0
+DRAG_CHECKS = 251
+
+# A coefficient's expression is read with every variable at each of these
+# before RocketPy is given it. RocketPy calls a coefficient with every
+# variable at 0 when it builds the surface, and refuses one with no value
+# there; the second point tells an expression with no value anywhere from
+# one with none at 0 alone.
+COEFFICIENT_CHECKS = (0.0, 0.1)
 
 # The fields that tell a spec apart rather than describe it: a refusal is
 # never placed on them.
@@ -105,8 +134,8 @@ def build_rocket(spec: RocketSpec, motor, scope: CodeScope) -> Rocket:
     those of the rocket itself at once, those of the parts after every part
     was tried.
     """
-    power_off_drag = _rows(spec.power_off_drag.points)
-    power_on_drag = _rows(spec.power_on_drag.points)
+    power_off_drag = _drag(spec.power_off_drag, "power_off_drag")
+    power_on_drag = _drag(spec.power_on_drag, "power_on_drag")
     # RocketPy names a drag curve "Drag Coefficient with Power Off"
     words = _words(
         spec, power_off_drag=("power off",), power_on_drag=("power on",)
@@ -154,7 +183,8 @@ def build_rocket(spec: RocketSpec, motor, scope: CodeScope) -> Rocket:
 
 
 def _part(part, rocket: Rocket, scope: CodeScope, fin_sets: dict):
-    """Add ``part`` to ``rocket`` and return the RocketPy object it became."""
+    """Add ``part`` to ``rocket`` and return the RocketPy object it became:
+    for a fin set of 1 or 2 fins, the tuple of its single fins."""
     match part.kind:
         case "nose":
             return _nose(part, rocket)
@@ -202,6 +232,15 @@ def _nose(part: NosePart, rocket: Rocket):
 
 
 def _fins(part, rocket: Rocket):
+    """A set of 3 fins or more as RocketPy's fin set. A set of 1 or 2, which
+    RocketPy's sets refuse, as a tuple of single fins, each at its angular
+    position with its cant angle, added with ``add_surfaces`` (see
+    :func:`_single_fins`)."""
+    if part.one_by_one:
+        fins = _single_fins(part, rocket)
+        with _part_refusal(part):
+            rocket.add_surfaces(list(fins), part.position)
+        return fins
     shape = _fin_shape(part)
     airfoil = _airfoil(part.airfoil)
     with _part_refusal(part):
@@ -240,13 +279,22 @@ def _rail_buttons(part: RailButtonsPart, rocket: Rocket):
 
 
 def _generic_surface(part: GenericSurfacePart, rocket: Rocket):
-    coefficients = _coefficients(part.coefficients)
+    coefficients = _coefficients(
+        part.coefficients, part.controls, "coefficients", part.id
+    )
     controls = _controls(part)
-    with _part_refusal(part, coefficients=tuple(part.coefficients)):
-        surface = GenericSurface(
+    # RocketPy names axisymmetric when it refuses a coefficient given with
+    # it: such a refusal is on the coefficients.
+    words = _words(part, coefficients=(*part.coefficients, "axisymmetric"))
+    del words["axisymmetric"]
+    with _refusal(part.name, part.id, words):
+        surface = _surface(
+            part,
             reference_area=part.reference_area,
             reference_length=part.reference_length,
             coefficients=coefficients,
+            **_table_settings(part.coefficients),
+            reynolds_length=part.reynolds_length,
             center_of_pressure=part.center_of_pressure,
             name=part.name,
             active_during=part.active_during,
@@ -275,27 +323,67 @@ def _air_brakes(part: AirBrakesPart, rocket: Rocket):
     return air_brakes
 
 
-def _control_fins(part: ControlFinsPart, fins, rocket: Rocket):
-    """``ControlFins`` from the fin set ``fins``: one fin of that set at the
-    angular position 0, copied ``n`` times around the rocket. The set's cant
-    angle is the deflection each fin starts every flight at. A fin RocketPy
-    refuses is a problem of the fin set; the rest, of the control fins."""
+def _single_fins(fins, rocket: Rocket) -> tuple:
+    """The single fins of a set of 1 or 2, in order, each at its angular
+    position with its cant angle (``fins_around``). One fin is named after
+    the set; two are "<set> 1" and "<set> 2". A fin RocketPy refuses is a
+    problem of the set."""
     radius = rocket.radius if fins.radius is None else fins.radius
     shape = _fin_shape(fins)
     airfoil = _airfoil(fins.airfoil)
+    around = fins.fins_around()
+    built = []
     with _part_refusal(fins):
-        fin = _FIN_CLASS[fins.fins_kind](
-            angular_position=0,
-            rocket_radius=radius,
-            cant_angle=fins.cant_angle,
-            airfoil=airfoil,
-            name=fins.name,
-            **shape,
-        )
+        for i, (angular_position, cant_angle) in enumerate(around):
+            built.append(
+                _FIN_CLASS[fins.fins_kind](
+                    angular_position=angular_position,
+                    rocket_radius=(
+                        fins.radii[i]
+                        if fins.radii and fins.radii[i] is not None
+                        else radius
+                    ),
+                    cant_angle=cant_angle,
+                    airfoil=airfoil,
+                    name=(
+                        fins.name
+                        if len(around) == 1
+                        else f"{fins.name} {i + 1}"
+                    ),
+                    **shape,
+                )
+            )
+    return tuple(built)
+
+
+def _control_fins(part: ControlFinsPart, fins, rocket: Rocket):
+    """``ControlFins`` from the fin set ``fins``. A set of 3 fins or more:
+    one fin of that set at the angular position 0, copied ``n`` times around
+    the rocket, the set's cant angle the deflection each fin starts every
+    flight at. A set of 1 or 2: its single fins as given, each at its own
+    angular position and starting every flight at its own cant angle. A fin
+    RocketPy refuses is a problem of the fin set; the rest, of the control
+    fins."""
+    if fins.one_by_one:
+        fin, n = list(_single_fins(fins, rocket)), None
+    else:
+        radius = rocket.radius if fins.radius is None else fins.radius
+        shape = _fin_shape(fins)
+        airfoil = _airfoil(fins.airfoil)
+        with _part_refusal(fins):
+            fin = _FIN_CLASS[fins.fins_kind](
+                angular_position=0,
+                rocket_radius=radius,
+                cant_angle=fins.cant_angle,
+                airfoil=airfoil,
+                name=fins.name,
+                **shape,
+            )
+        n = fins.n
     with _part_refusal(part):
         control_fins = ControlFins(
             fin,
-            n=fins.n,
+            n=n,
             hinge_position=part.hinge_position,
             deflection_limits=part.deflection_limits,
             name=part.name,
@@ -472,12 +560,17 @@ def _aerodynamics(spec: RocketSpec, rocket: Rocket) -> None:
     aerodynamics = spec.aerodynamics
     if aerodynamics.kind != "coefficients":
         return
-    coefficients = _coefficients(aerodynamics.coefficients)
+    coefficients = _coefficients(
+        aerodynamics.coefficients, (), "aerodynamics.coefficients", None
+    )
     with _refusal(spec.name, None, {}, field="aerodynamics"):
-        surface = GenericSurface(
+        surface = _surface(
+            aerodynamics,
             reference_area=rocket.area,
             reference_length=2 * rocket.radius,
             coefficients=coefficients,
+            **_table_settings(aerodynamics.coefficients),
+            reynolds_length=aerodynamics.reynolds_length,
             name="Full body aerodynamics",
         )
         rocket.add_full_body_aerodynamics(
@@ -488,6 +581,26 @@ def _aerodynamics(spec: RocketSpec, rocket: Rocket) -> None:
 
 
 # Spec values as RocketPy takes them
+
+
+def _drag(drag, field: str):
+    """What RocketPy takes for a drag coefficient: the rows of a curve, or
+    the function of the Mach number an expression is.
+
+    An expression is read first at ``DRAG_CHECKS`` Mach numbers from 0 to
+    ``DRAG_CHECK_MACH``: one with no value there (``1 / M`` at rest) is a
+    problem on ``field`` now, not an error in the middle of a flight."""
+    if not isinstance(drag, DragExpression):
+        return _rows(drag.points)
+    function = expression_function(drag.expression, OF_MACH, DRAG_EXPRESSION)
+    for mach in np.linspace(0.0, DRAG_CHECK_MACH, DRAG_CHECKS):
+        try:
+            function.value(float(mach))
+        except ExpressionValueError as error:
+            raise BuildError(
+                [problem("rocket", str(error), field=field)]
+            ) from error
+    return function
 
 
 def _rows(points) -> list[list[float]]:
@@ -517,17 +630,104 @@ def _airfoil(airfoil: Optional[Airfoil]):
     return (_rows(airfoil.lift_coefficient.points), airfoil.unit)
 
 
-def _coefficients(coefficients: dict) -> dict:
+def _coefficients(
+    coefficients: dict,
+    controls,
+    field: str,
+    part: Optional[str],
+) -> dict:
     """A constant as it is; a table as RocketPy's pair of its points and the
-    names of their variables."""
-    return {
-        name: (
-            (_rows(value.points), list(value.variables))
-            if isinstance(value, CoefficientTable)
-            else value
+    names of their variables; an expression as the function of the
+    variables it uses (see :func:`_coefficient_expression`).
+
+    An expression with no value is a problem on that coefficient,
+    ``<field>.<name>`` of ``part`` (None for the rocket); those of every
+    coefficient are raised together."""
+    built = {}
+    problems: list[Problem] = []
+    for name, value in coefficients.items():
+        if isinstance(value, CoefficientTable):
+            built[name] = (_rows(value.points), list(value.variables))
+        elif isinstance(value, CoefficientExpression):
+            try:
+                built[name] = _coefficient_expression(
+                    value.expression, controls, name
+                )
+            except ExpressionValueError as error:
+                problems.append(
+                    problem(
+                        "rocket",
+                        str(error),
+                        part=part,
+                        field=f"{field}.{name}",
+                    )
+                )
+        else:
+            built[name] = value
+    if problems:
+        raise BuildError(problems)
+    return built
+
+
+def _coefficient_expression(text: str, controls, name: str):
+    """What RocketPy takes for the coefficient ``name`` written as ``text``:
+    a function whose arguments are named after the variables it uses, or
+    its number when it uses none.
+
+    It is read with every variable at each of ``COEFFICIENT_CHECKS``. No
+    value at the first is an :class:`ExpressionValueError`, which says why
+    RocketPy needs one there, or that there is none at the second either;
+    no value at the second alone is the writer's business."""
+    lead = coefficient_lead(name)
+    function = coefficient_function(text, controls, lead)
+    if not function.variables:
+        return function.value()
+    errors = {}
+    for at in COEFFICIENT_CHECKS:
+        try:
+            function.value(*[at] * len(function.variables))
+        except ExpressionValueError as error:
+            errors[at] = error
+    zero, near = COEFFICIENT_CHECKS
+    if zero in errors:
+        first = errors[zero]
+        why = (
+            f", and it has none with every variable at {near:g} either"
+            if near in errors
+            else ". RocketPy reads every coefficient with its variables at 0 "
+            "when it builds the surface, so it needs a value there"
         )
-        for name, value in coefficients.items()
-    }
+        raise ExpressionValueError(
+            first.values, first.reason + why, first.variables, lead
+        )
+    return function
+
+
+def _table_settings(coefficients: dict) -> dict:
+    """How each table is read between its points and outside them, as
+    RocketPy takes it: by coefficient name, only for those that say."""
+    settings = {}
+    for option in ("interpolation", "extrapolation"):
+        by_name = {
+            name: getattr(value, option)
+            for name, value in coefficients.items()
+            if isinstance(value, CoefficientTable)
+            and getattr(value, option) is not None
+        }
+        if by_name:
+            settings[option] = by_name
+    return settings
+
+
+def _surface(model, **arguments):
+    """RocketPy's ``GenericSurface`` with ``arguments``, or its
+    ``LinearGenericSurface`` for a ``linear`` model, which also takes
+    ``axisymmetric``."""
+    if model.linear:
+        return LinearGenericSurface(
+            axisymmetric=model.axisymmetric, **arguments
+        )
+    return GenericSurface(**arguments)
 
 
 def _controls(part) -> dict:

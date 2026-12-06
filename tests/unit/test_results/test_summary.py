@@ -229,6 +229,10 @@ def test_maxima_keys_are_unique(summary):
     assert len(keys) == len(set(keys)) == 12
 
 
+def test_stability_says_whether_the_rocket_is_axisymmetric(summary, flight):
+    assert summary.stability.axisymmetric is flight.rocket.is_axisymmetric
+
+
 @pytest.mark.parametrize("plane, suffix", [("pitch", ""), ("yaw", "_yaw")])
 def test_stability_margins(summary, flight, plane, suffix):
     margins = getattr(summary.stability, plane)

@@ -16,8 +16,17 @@ and hang: it is ``math.pow``, which stops at an overflow).
 Which variables an expression may use, and what it is called in the
 messages ("The thrust expression", "The expression of the liquid's
 density"), are given to each function: ``variables`` is ``OF_TIME`` (``t``,
-in s) or ``OF_STATE`` (``T`` in K, then ``p`` in Pa), and ``name`` leads
+in s), ``OF_STATE`` (``T`` in K, then ``p`` in Pa) or ``OF_MACH`` (``M``,
+the Mach number, for a rocket's drag coefficient), and ``name`` leads
 each message. Both default to the thrust's.
+
+A coefficient of an aerodynamic surface is an expression of any number of
+named variables: RocketPy's names for the arguments of a function given as
+a coefficient (``OF_FLOW``: ``alpha``, ``mach`` and the rest) and the
+surface's controls. :func:`coefficient_problems`,
+:func:`coefficient_variables` and :func:`coefficient_function` read it;
+the callable's arguments are named after the variables it uses, which is
+how RocketPy tells what a coefficient depends on.
 
 :func:`expression_problems` says what is wrong with a text, for the spec's
 validator; :func:`expression_function` gives the callable handed to
@@ -31,6 +40,8 @@ that cannot be computed at some point (a division by zero, ``log(0)``,
 from __future__ import annotations
 
 import ast
+import inspect
+import keyword
 import math
 import operator
 from typing import Callable, Optional, Sequence, Union
@@ -48,24 +59,72 @@ TIME = "t"
 # The temperature, in K, and the pressure, in Pa, of a fluid.
 TEMPERATURE = "T"
 PRESSURE = "p"
+# The Mach number, which has no unit.
+MACH = "M"
 # Each variable an expression can be given: what it is, and its unit.
 VARIABLES: dict[str, tuple[str, str]] = {
     TIME: ("the time", "s"),
     TEMPERATURE: ("the temperature", "K"),
     PRESSURE: ("the pressure", "Pa"),
+    MACH: ("the Mach number", ""),
 }
 # A quantity against time, and a density against the fluid's state.
 OF_TIME: tuple[str, ...] = (TIME,)
 OF_STATE: tuple[str, ...] = (TEMPERATURE, PRESSURE)
+# A drag coefficient against the Mach number.
+OF_MACH: tuple[str, ...] = (MACH,)
+CONSTANTS: dict[str, float] = {"pi": math.pi, "e": math.e}
+
+# RocketPy's names for the arguments of a function given as a coefficient of
+# a generic surface, in RocketPy's order: its seven variables, then the
+# other names a source may give them (the total angle of attack and the
+# roll angle of the wind, which RocketPy works out from alpha and beta, and
+# the angles in degrees). The surface's controls come after them. The rates
+# are in reduced form, such as q * L / (2 * V) for the pitch rate.
+FLOW_VARIABLES: dict[str, tuple[str, str]] = {
+    "alpha": ("the angle of attack", "rad"),
+    "beta": ("the sideslip angle", "rad"),
+    "mach": ("the Mach number", ""),
+    "reynolds": ("the Reynolds number", ""),
+    "pitch_rate": ("the reduced pitch rate", ""),
+    "yaw_rate": ("the reduced yaw rate", ""),
+    "roll_rate": ("the reduced roll rate", ""),
+    "alpha_total": ("the total angle of attack", "rad"),
+    "phi": ("the roll angle of the wind", "rad"),
+    "alpha_deg": ("the angle of attack", "deg"),
+    "beta_deg": ("the sideslip angle", "deg"),
+    "alpha_total_deg": ("the total angle of attack", "deg"),
+    "phi_deg": ("the roll angle of the wind", "deg"),
+}
+OF_FLOW: tuple[str, ...] = tuple(FLOW_VARIABLES)
+# The angle each name in degrees stands for: RocketPy takes one name for
+# each angle.
+IN_DEGREES: dict[str, str] = {
+    "alpha_deg": "alpha",
+    "beta_deg": "beta",
+    "alpha_total_deg": "alpha_total",
+    "phi_deg": "phi",
+}
+# What a control of the surface is, as messages say it.
+CONTROL = ("a control", "")
 # What a message says an empty expression could be, by its variables.
 _EXAMPLES: dict[tuple[str, ...], str] = {
     OF_TIME: "0.5 * exp(-t / 2)",
     OF_STATE: "1000 - 0.5 * (T - 273.15)",
+    OF_MACH: "0.4 + 0.1 * M**2",
+    OF_FLOW: "0.4 + 0.1 * mach**2",
 }
-CONSTANTS: dict[str, float] = {"pi": math.pi, "e": math.e}
 
 # What the thrust's messages start with.
 THRUST = "The thrust expression"
+# What a coefficient's messages start with, by its name.
+COEFFICIENT = "The expression of {}"
+
+
+def coefficient_lead(coefficient: str) -> str:
+    """What the messages of a coefficient's expression start with: "The
+    expression of cN"."""
+    return COEFFICIENT.format(coefficient)
 
 
 def _floor(x: float) -> float:
@@ -115,8 +174,20 @@ def _variables(variables: Sequence[str]) -> tuple[str, ...]:
 
 def _described(name: str) -> str:
     """A variable as messages name it: "t (the time in s)"."""
-    what, unit = VARIABLES[name]
-    return f"{name} ({what} in {unit})"
+    return f"{name} ({_said(name)})"
+
+
+def _said(name: str) -> str:
+    """What a variable is, with its unit if it has one: "the time in s",
+    "the Mach number". A name that is not a variable is a control."""
+    what, unit = _about(name)
+    return f"{what} in {unit}" if unit else what
+
+
+def _about(name: str) -> tuple[str, str]:
+    """What a variable is, and its unit: one of ``VARIABLES``, one of
+    ``FLOW_VARIABLES``, else a control."""
+    return VARIABLES.get(name) or FLOW_VARIABLES.get(name) or CONTROL
 
 
 def _listed(items: Sequence[str]) -> str:
@@ -128,12 +199,51 @@ def _listed(items: Sequence[str]) -> str:
 def allowed(variables: Sequence[str] = OF_TIME) -> str:
     """The sentence saying what an expression of ``variables`` can use."""
     names = _variables(variables)
-    uses = _listed([_described(name) for name in names])
+    return _allowed(_listed([_described(name) for name in names]))
+
+
+def coefficient_allowed(controls: Sequence[str] = ()) -> str:
+    """The sentence saying what a coefficient's expression can use, on a
+    surface with ``controls``."""
+    return _allowed(_flow_uses(tuple(controls)))
+
+
+def _allowed(uses: str) -> str:
+    """The sentence saying what an expression can use: ``uses``, its
+    variables as messages name them, then the rest of the language."""
     return (
         f"It can use {uses}, numbers, + - * / ** // %, comparisons "
         "(< <= > >= == !=) with and, or, not, 'a if condition else b', pi, "
         f"e, and the functions {', '.join(FUNCTIONS)}."
     )
+
+
+def _flow_uses(controls: tuple[str, ...]) -> str:
+    """The variables of a coefficient as messages name them, shorter than
+    one by one: there are thirteen of them, and the controls."""
+    degrees = _listed(list(IN_DEGREES))
+    angles = _listed([IN_DEGREES[name] for name in IN_DEGREES])
+    said = (
+        f"the angles {angles} in rad ({degrees} in degrees), mach, "
+        "reynolds, the reduced rates pitch_rate, yaw_rate and roll_rate"
+    )
+    if controls:
+        which = "control" if len(controls) == 1 else "controls"
+        said += f", the {which} {_listed(list(controls))}"
+    return said
+
+
+def _word(name: str) -> Optional[str]:
+    """What ``name`` is in the expression's own language, as messages say
+    it ("the constant e", "the function sin", "the word if"), or None for
+    a name it does not use."""
+    if name in CONSTANTS:
+        return f"the constant {name}"
+    if name in FUNCTIONS:
+        return f"the function {name}"
+    if keyword.iskeyword(name):
+        return f"the word {name}"
+    return None
 
 
 # What the thrust's expression can use.
@@ -202,7 +312,7 @@ def _point(variables: tuple[str, ...], values: tuple) -> str:
     K and p = 101325 Pa"."""
     return _listed(
         [
-            f"{name} = {value:g} {VARIABLES[name][1]}"
+            f"{name} = {value:g} {_about(name)[1]}".rstrip()
             for name, value in zip(variables, values)
         ]
     )
@@ -230,10 +340,12 @@ class ExpressionValueError(ValueError):
         self.at = dict(zip(self.variables, self.values))
         self.time = self.at.get(TIME)
         self.reason = reason
-        super().__init__(
-            f"{name} has no value at "
-            f"{_point(self.variables, self.values)}: {reason}."
+        where = (
+            f" at {_point(self.variables, self.values)}"
+            if self.variables
+            else ""
         )
+        super().__init__(f"{name} has no value{where}: {reason}.")
 
 
 class _NoValue(Exception):
@@ -255,13 +367,38 @@ class _Refused(Exception):
 
 class _Reader:
     """What a text is read as: its variables, and the name its messages
-    start with."""
+    start with.
 
-    def __init__(self, variables: Sequence[str], name: str):
-        self.variables = _variables(variables)
+    Without ``controls`` the variables are one or two of ``VARIABLES``.
+    With them (an empty tuple for a surface that has none) the text is a
+    coefficient: ``variables`` are some of ``FLOW_VARIABLES``, each once,
+    and the controls come after them."""
+
+    def __init__(
+        self,
+        variables: Sequence[str],
+        name: str,
+        controls: Optional[Sequence[str]] = None,
+    ):
+        if controls is None:
+            self.fixed = _variables(variables)
+            self.variables = self.fixed
+            uses = _listed([_described(name) for name in self.variables])
+        else:
+            self.fixed = _flow_variables(variables)
+            controls = _controls(controls)
+            self.variables = self.fixed + controls
+            described = [_described(name) for name in self.variables]
+            if self.fixed == OF_FLOW:
+                uses = _flow_uses(controls)
+            else:
+                uses = _listed(described) if described else "no variable"
+        self.uses = uses
         self.lead = name
-        self.allowed = allowed(self.variables)
+        self.allowed = _allowed(uses)
         self.index = {variable: k for k, variable in enumerate(self.variables)}
+        # A variable to write a function with, in a message.
+        self.first = self.variables[0] if self.variables else "x"
 
     def empty(self) -> str:
         """What is said of a text with nothing in it."""
@@ -270,10 +407,40 @@ class _Reader:
                 "Write the thrust as an expression of t, such as "
                 "2000 * exp(-t / 3)."
             )
-        uses = _listed([_described(name) for name in self.variables])
-        example = _EXAMPLES.get(self.variables)
+        example = _EXAMPLES.get(self.fixed)
         such = f", such as {example}" if example else ""
-        return f"{self.lead} is empty: write it with {uses}{such}."
+        return f"{self.lead} is empty: write it with {self.uses}{such}."
+
+
+def _flow_variables(variables: Sequence[str]) -> tuple[str, ...]:
+    """``variables`` as a tuple, checked: some of ``FLOW_VARIABLES``, each
+    once. Anything else is a mistake in the engine, not in the text."""
+    names = tuple(variables)
+    if len(set(names)) != len(names):
+        raise ValueError(f"A coefficient names a variable twice: {names}")
+    for name in names:
+        if name not in FLOW_VARIABLES:
+            raise ValueError(f"'{name}' is not a variable of a coefficient")
+    return names
+
+
+def _controls(controls: Sequence[str]) -> tuple[str, ...]:
+    """``controls`` as a tuple, checked: names an expression can be
+    written with, none of the expression's own words nor a variable of a
+    coefficient, each once. :func:`coefficient_problems` says so of
+    controls named like those; anything else is a mistake in the engine."""
+    names = tuple(controls)
+    if len(set(names)) != len(names):
+        raise ValueError(f"A control is named twice: {names}")
+    for name in names:
+        if (
+            not isinstance(name, str)
+            or not name.isidentifier()
+            or _word(name) is not None
+            or name in FLOW_VARIABLES
+        ):
+            raise ValueError(f"'{name}' cannot be the name of a control")
+    return names
 
 
 # ---- the functions ----
@@ -285,7 +452,11 @@ def expression_problems(
     """What is wrong with ``text`` as an expression of ``variables``, each a
     sentence for a person starting with ``name``; empty when it can be
     computed."""
-    reader = _Reader(variables, name)
+    return _problems(text, _Reader(variables, name))
+
+
+def _problems(text: str, reader: _Reader) -> list[str]:
+    """What is wrong with ``text`` read by ``reader``."""
     try:
         tree = _tree(text, reader)
     except _Refused as refused:
@@ -341,14 +512,18 @@ class Expression:
         variables: Sequence[str] = OF_TIME,
         name: str = THRUST,
     ):
-        reader = _Reader(variables, name)
-        problems = expression_problems(text, reader.variables, name)
+        reader = self._reader(variables, name)
+        problems = _problems(text, reader)
         if problems:
             raise ValueError(problems[0])
         self.text = text
         self.variables = reader.variables
         self.name = name
         self._compute = _compile(_tree(text, reader).body, reader.index)
+
+    @staticmethod
+    def _reader(variables: Sequence[str], name: str) -> _Reader:
+        return _Reader(variables, name)
 
     def value(self, *values: float) -> float:
         """The expression at ``values``, one for each variable in order, a
@@ -430,8 +605,137 @@ class ExpressionOfTwo(Expression):
         return self.value(float(x), float(y))
 
 
+class ExpressionOfMany(Expression):
+    """An expression of any number of named variables (a coefficient of an
+    aerodynamic surface): some of ``FLOW_VARIABLES``, in their order, then
+    controls. Its arguments are named after them, as RocketPy reads a
+    function given as a coefficient, so it depends on those alone. Called
+    with numbers it gives a float; with arrays (or arrays and numbers), an
+    array of their broadcast shape; with lists (or tuples), a list."""
+
+    def __init__(
+        self,
+        text: str,
+        variables: Sequence[str],
+        name: str = THRUST,
+    ):
+        super().__init__(text, variables, name)
+        self.__signature__ = inspect.Signature(
+            inspect.Parameter(
+                variable, inspect.Parameter.POSITIONAL_OR_KEYWORD
+            )
+            for variable in self.variables
+        )
+
+    @staticmethod
+    def _reader(variables: Sequence[str], name: str) -> _Reader:
+        names = tuple(variables)
+        flow = [variable for variable in names if variable in FLOW_VARIABLES]
+        controls = [variable for variable in names if variable not in flow]
+        return _Reader(flow, name, controls)
+
+    def __call__(self, *values):
+        if len(values) != len(self.variables):
+            raise TypeError(
+                f"{self!r} takes {len(self.variables)} values, "
+                f"{len(values)} given"
+            )
+        arrays = any(isinstance(v, np.ndarray) for v in values)
+        if arrays or any(isinstance(v, (list, tuple)) for v in values):
+            columns = np.broadcast_arrays(
+                *(np.asarray(v, dtype=float) for v in values)
+            )
+            shape = columns[0].shape if columns else ()
+            flat = [column.ravel() for column in columns]
+            computed = np.asarray(
+                [
+                    self.value(*(float(c[k]) for c in flat))
+                    for k in range(int(np.prod(shape)))
+                ],
+                dtype=float,
+            ).reshape(shape)
+            return computed if arrays else computed.tolist()
+        return self.value(*(float(v) for v in values))
+
+
 # The thrust's callable, by the name it had when it was the only one.
 ThrustExpression = ExpressionOfOne
+
+
+# ---- a coefficient of an aerodynamic surface ----
+
+
+def coefficient_problems(
+    text: str, controls: Sequence[str] = (), name: str = THRUST
+) -> list[str]:
+    """What is wrong with ``text`` as a coefficient's expression on a
+    surface with ``controls``, each a sentence for a person starting with
+    ``name`` (see :func:`coefficient_lead`); empty when it can be computed.
+
+    A control named like one of the expression's own words (``e``,
+    ``sin``) or like a variable of a coefficient (``mach``) could not be
+    told apart from it: the expression is refused, and the message says
+    which control to rename."""
+    controls = tuple(controls)
+    for control in controls:
+        word = _word(control)
+        if word is None and control in FLOW_VARIABLES:
+            word = f"the variable {control} ({_said(control)})"
+        if word is not None:
+            return [
+                f"{name} cannot be read: the control '{control}' is named "
+                f"like {word}, and the expression could not tell them "
+                "apart. Rename the control."
+            ]
+    reader = _Reader(OF_FLOW, name, controls)
+    problems = _problems(text, reader)
+    if problems:
+        return problems
+    used = _used(text, reader)
+    for degrees, angle in IN_DEGREES.items():
+        if degrees in used and angle in used:
+            problems.append(
+                f"{name} uses both {angle} and {degrees}, the same angle in "
+                "rad and in degrees: use one of them."
+            )
+    return problems
+
+
+def coefficient_variables(
+    text: str, controls: Sequence[str] = ()
+) -> tuple[str, ...]:
+    """The variables ``text``, a coefficient's expression that has no
+    problems, uses: those of ``FLOW_VARIABLES`` in their order, then the
+    controls in theirs."""
+    return _used(text, _Reader(OF_FLOW, THRUST, controls))
+
+
+def coefficient_function(
+    text: str, controls: Sequence[str] = (), name: str = THRUST
+) -> ExpressionOfMany:
+    """The callable for ``text``, a coefficient's expression on a surface
+    with ``controls``: a function of the variables it uses, in the order of
+    :func:`coefficient_variables`, its arguments named after them. An
+    expression that uses none is a function of nothing, whose ``value()``
+    is its number. Raises ``ValueError`` with the first of
+    :func:`coefficient_problems` when the text is not such an
+    expression."""
+    problems = coefficient_problems(text, controls, name)
+    if problems:
+        raise ValueError(problems[0])
+    return ExpressionOfMany(text, coefficient_variables(text, controls), name)
+
+
+def _used(text: str, reader: _Reader) -> tuple[str, ...]:
+    """The variables of ``reader`` that ``text`` uses, in their order."""
+    names = {
+        node.id
+        for node in ast.walk(_tree(text, reader))
+        if isinstance(node, ast.Name)
+    }
+    return tuple(
+        variable for variable in reader.variables if variable in names
+    )
 
 
 def sample(function: ExpressionOfOne, times) -> list[tuple[float, float]]:
@@ -613,15 +917,14 @@ def _check_name(node: ast.Name, problems: list[str], reader: _Reader) -> None:
         problems.append(
             f"{lead} uses the function '{name}' without calling it: write "
             f"it with its numbers in brackets, as in "
-            f"{name}({reader.variables[0]})."
+            f"{name}({reader.first})."
         )
         return
     if name in VARIABLES and lead != THRUST:
         # A variable another kind of expression takes (the time in a
         # density, say). The thrust's words are kept as they were.
-        what, unit = VARIABLES[name]
         problems.append(
-            f"{lead} uses '{name}' ({what} in {unit}), which it cannot "
+            f"{lead} uses '{name}' ({_said(name)}), which it cannot "
             f"depend on. {reader.allowed}"
         )
         return
@@ -634,7 +937,7 @@ def _check_call(
     node: ast.Call, text: str, problems: list[str], reader: _Reader
 ) -> None:
     lead, allowed_ = reader.lead, reader.allowed
-    first = reader.variables[0]
+    first = reader.first
     if not isinstance(node.func, ast.Name):
         if isinstance(node.func, ast.Attribute):
             hint = (

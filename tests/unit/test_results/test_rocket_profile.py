@@ -221,12 +221,12 @@ def test_the_surfaces(rocketpy_calisto):
     assert sum(s.lift_coeff_der for s in surfaces) == pytest.approx(
         rocket.total_lift_coeff_der(0)
     )
-    # The centre of pressure is the surfaces' weighted by their lift.
+    # The center of pressure is the surfaces' weighted by their lift.
     weighted = sum(s.lift_coeff_der * s.center_of_pressure for s in surfaces)
     assert weighted / sum(s.lift_coeff_der for s in surfaces) == (
         pytest.approx(rocket.cp_position(0))
     )
-    # A von Karman nose cone's centre of pressure is half its length aft of
+    # A von Karman nose cone's center of pressure is half its length aft of
     # its tip.
     assert nose.center_of_pressure == pytest.approx(1.278 - 0.55829 / 2)
     assert all(s.counted_in_stability for s in surfaces)
@@ -237,7 +237,7 @@ def test_the_drawing():
     assert drawing.coordinate_system_orientation == "tail_to_nose"
     assert drawing.motor_direction == 1
     assert drawing.nozzle_exit == -1.255
-    # Five grains of 0.12 m, 0.005 m apart, centred 0.397 m from the
+    # Five grains of 0.12 m, 0.005 m apart, centerd 0.397 m from the
     # nozzle.
     top = 0.397 + 2 * 0.125 + 0.06
     assert drawing.motor_fore_end == pytest.approx(-1.255 + top)
@@ -323,7 +323,7 @@ def test_the_other_direction_of_the_axis_mirrors_the_positions():
 def test_a_rocket_with_no_parts():
     profile = _profile(_rocket())
     figures = profile.figures
-    # Its masses and centres of mass are there, its aerodynamics are not.
+    # Its masses and centers of mass are there, its aerodynamics are not.
     assert figures.total_mass_at_ignition == pytest.approx(
         _profile().figures.total_mass_at_ignition
     )
@@ -355,7 +355,7 @@ def test_a_rocket_with_no_parts():
         "warning",
     )
     assert found.message == (
-        "Nothing on the rocket makes lift, so it has no centre of pressure "
+        "Nothing on the rocket makes lift, so it has no center of pressure "
         "and no static margin: add a nose cone and a fin set."
     )
 
@@ -364,7 +364,7 @@ def test_a_rocket_with_a_nose_cone_alone():
     profile = _profile(_rocket(NOSE))
     messages = [p.message for p in profile.problems]
     assert messages[0] == (
-        "The rocket has no fins and no tail, so nothing behind its centre of "
+        "The rocket has no fins and no tail, so nothing behind its center of "
         "mass holds it straight: add a fin set."
     )
     assert messages[1].startswith(
@@ -393,8 +393,8 @@ def test_an_unstable_rocket():
         "The rocket is unstable at ignition and at burnout: its static "
         f"margin is {figures.static_margin_at_ignition:.2f} calibres at "
         f"ignition and {figures.static_margin_at_burn_out:.2f} at burnout, "
-        "so its centre of pressure is ahead of its centre of mass. Move the "
-        "centre of mass forward (mass in the nose) or the centre of pressure "
+        "so its center of pressure is ahead of its center of mass. Move the "
+        "center of mass forward (mass in the nose) or the center of pressure "
         "back (larger fins, or fins further back)."
     )
 
@@ -462,7 +462,7 @@ def test_a_given_length_is_the_length():
             _rocket(NOSE, FINS, TAIL, center_of_mass_without_motor=1.3),
             None,
             "center_of_mass_without_motor",
-            "The centre of mass without the motor is at 1.3 m, ahead of the "
+            "The center of mass without the motor is at 1.3 m, ahead of the "
             "nose cone's tip",
         ),
         (
@@ -494,7 +494,7 @@ def test_a_given_length_is_the_length():
             "(nose_to_tail).",
         ),
     ],
-    ids=["fins", "centre of mass", "motor", "rail buttons from the nose"],
+    ids=["fins", "center of mass", "motor", "rail buttons from the nose"],
 )
 def test_a_position_ahead_of_the_nose(rocket, part, field, said):
     ahead = [
@@ -542,7 +542,7 @@ def test_a_part_left_out_of_the_stability():
     )
     assert [p.message for p in counted.problems] == [
         "The rocket is not the same in every plane through its axis, so its "
-        "centre of pressure and its margins here are those of the pitch "
+        "center of pressure and its margins here are those of the pitch "
         "plane; the figures give the yaw plane's static margins beside them."
     ]
     calisto = _profile(_rocket(NOSE, FINS, TAIL))
@@ -577,6 +577,62 @@ def test_control_fins_stand_for_the_fins_they_turn():
     )
     assert turned.surfaces[1].lift_coeff_der == pytest.approx(
         fixed.surfaces[1].lift_coeff_der
+    )
+
+
+def test_two_fins_are_one_surface_of_the_fin_set():
+    """Two fins across the pitch plane lift there as a set of 4 does; RocketPy
+    holds them as two fins, the profile as the one part."""
+    two = {
+        **FINS,
+        "n": 2,
+        "angular_positions": [90, 270],
+        "cant_angles": [1.0, -1.0],
+    }
+    profile = _profile(_rocket(NOSE, two, TAIL), points=3)
+    four = _profile(_rocket(NOSE, FINS, TAIL), points=3)
+    assert [(s.id, s.name, s.kind) for s in profile.surfaces] == [
+        ("nose", "Nose cone", "nose"),
+        ("fins", "Fins", "fins"),
+        ("tail", "Tail", "tail"),
+    ]
+    fins = profile.surfaces[1]
+    assert fins.counted_in_stability
+    assert fins.lift_coeff_der == pytest.approx(
+        four.surfaces[1].lift_coeff_der, rel=1e-3
+    )
+    assert sum(s.lift_coeff_der for s in profile.surfaces) == pytest.approx(
+        profile.figures.total_lift_coeff_der
+    )
+    assert fins.center_of_pressure == pytest.approx(
+        four.surfaces[1].center_of_pressure, abs=1e-3
+    )
+    figures = profile.figures
+    assert not figures.axisymmetric
+    assert figures.static_margin_at_burn_out == pytest.approx(
+        four.figures.static_margin_at_burn_out, rel=1e-3
+    )
+    # Nothing lifts in the yaw plane but the nose cone and the tail.
+    assert figures.static_margin_yaw_at_burn_out < 0
+    assert profile.drawing.extent.x_min == four.drawing.extent.x_min
+    assert all(
+        len(curve) == 3 for curve in profile.curves.model_dump().values()
+    )
+
+
+def test_one_fin_lifts_only_in_the_yaw_plane_at_0_degrees():
+    profile = _profile(_rocket(NOSE, {**FINS, "n": 1}, TAIL), points=3)
+    without = _profile(_rocket(NOSE, TAIL), points=3)
+    fins = profile.surfaces[1]
+    assert (fins.id, fins.lift_coeff_der) == ("fins", 0.0)
+    figures = profile.figures
+    # The pitch plane's margin is that of the rocket without the fin.
+    assert figures.static_margin_at_burn_out == pytest.approx(
+        without.figures.static_margin_at_burn_out
+    )
+    assert (
+        figures.static_margin_yaw_at_burn_out
+        > figures.static_margin_at_burn_out
     )
 
 
@@ -617,9 +673,109 @@ def test_whole_rocket_aerodynamics():
     assert surface.center_of_pressure == pytest.approx(-0.6)
     assert surface.lift_coeff_der == pytest.approx(10.0)
     assert profile.figures.center_of_pressure == pytest.approx(-0.6)
-    assert profile.aerodynamics.power_off_drag == [0.0] * POINTS
+    # RocketPy's own drag curves are cleared, so the drag is the model's
+    # axial force.
+    assert profile.aerodynamics.power_off_drag == pytest.approx([0.4] * POINTS)
+    assert profile.aerodynamics.power_on_drag == pytest.approx([0.4] * POINTS)
     # No nose cone left to measure the length from.
     assert profile.figures.length is None
+    assert profile.problems == []
+
+
+def test_a_linear_whole_rocket_model():
+    aerodynamics = {
+        "kind": "coefficients",
+        "coefficients": {
+            "cN_alpha": 10.0,
+            "cA_0": {
+                "variables": ["mach"],
+                "points": [[0.0, 0.3], [2.0, 0.5]],
+            },
+        },
+        "linear": True,
+        "axisymmetric": True,
+        "overwrite": True,
+        "position": -0.6,
+    }
+    profile = _profile(_rocket(NOSE, FINS, aerodynamics=aerodynamics))
+    ((surface,),) = [profile.surfaces]
+    assert (surface.id, surface.kind, surface.name) == (
+        None,
+        "aerodynamics",
+        "Full body aerodynamics",
+    )
+    assert surface.center_of_pressure == pytest.approx(-0.6)
+    assert surface.lift_coeff_der == pytest.approx(10.0)
+    assert profile.figures.center_of_pressure == pytest.approx(-0.6)
+    # Filled in by axisymmetric, so the rocket is the same in every plane.
+    assert profile.figures.axisymmetric is True
+    assert profile.aerodynamics.total_lift_coeff_der == pytest.approx(
+        [10.0] * POINTS
+    )
+    # The drag is the model's axial force at zero angle, cA_0.
+    drag = [0.3 + 0.1 * mach for mach in profile.aerodynamics.mach]
+    assert profile.aerodynamics.power_off_drag == pytest.approx(drag)
+    assert profile.aerodynamics.power_on_drag == pytest.approx(drag)
+    assert profile.problems == []
+
+
+def test_the_drag_follows_an_axial_force_written_as_an_expression():
+    expression = {"expression": "0.3 + 0.1 * mach**2"}
+    aerodynamics = {
+        "kind": "coefficients",
+        "coefficients": {
+            "cN": {"expression": "2 * alpha"},
+            "cY": {"expression": "-2 * beta"},
+            "cA": expression,
+        },
+        "overwrite": True,
+        "position": -0.6,
+    }
+    profile = _profile(_rocket(NOSE, FINS, aerodynamics=aerodynamics))
+    # The drag curves are cleared, so the drag is the model's cA.
+    drag = [0.3 + 0.1 * mach**2 for mach in profile.aerodynamics.mach]
+    assert profile.aerodynamics.mach[-1] == MACH_RANGE[1]
+    assert profile.aerodynamics.power_off_drag == pytest.approx(drag)
+    assert profile.aerodynamics.power_on_drag == pytest.approx(drag)
+    ((surface,),) = [profile.surfaces]
+    assert surface.lift_coeff_der == pytest.approx(2.0)
+    assert profile.problems == []
+    # Added to the parts, it is added to their drag.
+    calisto = _profile(_rocket(NOSE, FINS))
+    added = {**aerodynamics, "overwrite": False}
+    profile = _profile(_rocket(NOSE, FINS, aerodynamics=added))
+    assert profile.aerodynamics.power_off_drag == pytest.approx(
+        [d + e for d, e in zip(calisto.aerodynamics.power_off_drag, drag)]
+    )
+
+
+def test_a_linear_generic_surface_adds_its_axial_force_to_the_drag():
+    surface = {
+        "id": "body-lift",
+        "name": "Body lift",
+        "kind": "generic_surface",
+        "reference_area": 0.0127,
+        "reference_length": 0.127,
+        "coefficients": {"cN_alpha": 0.5, "cA_0": 0.2},
+        "linear": True,
+        "axisymmetric": True,
+        "position": 0.5,
+    }
+    calisto = _profile(_rocket(NOSE, FINS, TAIL))
+    profile = _profile(_rocket(NOSE, FINS, TAIL, surface))
+    assert [s.id for s in profile.surfaces] == [
+        "nose",
+        "fins",
+        "tail",
+        "body-lift",
+    ]
+    added = profile.surfaces[-1]
+    assert added.counted_in_stability is True
+    scale = 0.0127 / (np.pi * ROCKET["radius"] ** 2)
+    assert added.lift_coeff_der == pytest.approx(scale * 0.5)
+    assert profile.aerodynamics.power_off_drag == pytest.approx(
+        [d + scale * 0.2 for d in calisto.aerodynamics.power_off_drag]
+    )
     assert profile.problems == []
 
 

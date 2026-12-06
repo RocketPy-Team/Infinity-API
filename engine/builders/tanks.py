@@ -616,8 +616,8 @@ def _on_one_line(points: np.ndarray) -> bool:
     if (span == 0).any():
         return True
     scaled = (points - points.min(axis=0)) / span
-    centred = scaled - scaled.mean(axis=0)
-    singular = np.linalg.svd(centred, compute_uv=False)
+    centerd = scaled - scaled.mean(axis=0)
+    singular = np.linalg.svd(centerd, compute_uv=False)
     return bool(singular[-1] <= 1e-9 * singular[0])
 
 

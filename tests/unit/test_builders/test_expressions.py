@@ -639,3 +639,210 @@ def test_points_with_no_value_are_left_out():
         "The expression has no value at T = 290 K and p = 0 Pa: sqrt(-10) "
         "is not defined. That point is left out."
     )
+
+
+# ---- a coefficient of an aerodynamic surface ----
+
+from engine.builders.expressions import (  # noqa: E402
+    OF_FLOW,
+    ExpressionOfMany,
+    coefficient_allowed,
+    coefficient_function,
+    coefficient_lead,
+    coefficient_problems,
+    coefficient_variables,
+)
+
+CN = coefficient_lead("cN")
+
+
+def test_a_coefficient_can_use_rocketpys_names_for_its_variables():
+    assert OF_FLOW == (
+        "alpha",
+        "beta",
+        "mach",
+        "reynolds",
+        "pitch_rate",
+        "yaw_rate",
+        "roll_rate",
+        "alpha_total",
+        "phi",
+        "alpha_deg",
+        "beta_deg",
+        "alpha_total_deg",
+        "phi_deg",
+    )
+    for name in OF_FLOW:
+        assert coefficient_problems(f"2 * {name}", (), CN) == []
+        assert name in coefficient_allowed()
+
+
+@pytest.mark.parametrize(
+    "text, controls, used",
+    [
+        ("0.4 + 0.1 * mach**2", (), ("mach",)),
+        ("2 * alpha if mach < 1 else 1.5 * alpha", (), ("alpha", "mach")),
+        ("mach * alpha + reynolds / 1e6", (), ("alpha", "mach", "reynolds")),
+        ("flap + 0.1 * mach", ("flap", "rudder"), ("mach", "flap")),
+        ("rudder - flap", ("flap", "rudder"), ("flap", "rudder")),
+        ("phi_deg + alpha_total", (), ("alpha_total", "phi_deg")),
+        ("0.3 + pi", (), ()),
+    ],
+)
+def test_a_coefficient_uses_its_variables_in_rocketpys_order(
+    text, controls, used
+):
+    assert coefficient_problems(text, controls, CN) == []
+    assert coefficient_variables(text, controls) == used
+    f = coefficient_function(text, controls, CN)
+    assert isinstance(f, ExpressionOfMany)
+    assert f.variables == used
+
+
+def test_a_coefficients_arguments_are_named_after_its_variables():
+    import inspect
+
+    f = coefficient_function(
+        "2 * alpha if mach < 1 else 1.5 * alpha + flap", ("flap",), CN
+    )
+    assert list(inspect.signature(f).parameters) == ["alpha", "mach", "flap"]
+    assert f(0.1, 0.5, 0.0) == pytest.approx(0.2)
+    assert f(0.1, 2.0, 0.3) == pytest.approx(0.45)
+    values = f(np.array([0.1, 0.2]), 0.5, 0.0)
+    assert isinstance(values, np.ndarray)
+    assert values.tolist() == pytest.approx([0.2, 0.4])
+    assert f([0.1], [2.0], [1.0]) == pytest.approx([1.15])
+    with pytest.raises(TypeError):
+        f(0.1, 0.5)
+
+
+def test_a_coefficient_of_no_variable_is_its_number():
+    f = coefficient_function("0.2 + 0.1", (), CN)
+    assert f.variables == ()
+    assert f.value() == pytest.approx(0.3)
+    with pytest.raises(ExpressionValueError) as error:
+        coefficient_function("1 / 0", (), CN).value()
+    assert str(error.value) == f"{CN} has no value: division by zero."
+
+
+def test_a_coefficient_with_no_value_says_where():
+    f = coefficient_function("1 / alpha + mach + flap", ("flap",), CN)
+    with pytest.raises(ExpressionValueError) as error:
+        f(0.0, 0.5, 0.25)
+    assert str(error.value) == (
+        f"{CN} has no value at alpha = 0 rad, mach = 0.5 and flap = 0.25: "
+        "division by zero."
+    )
+    assert error.value.at == {"alpha": 0.0, "mach": 0.5, "flap": 0.25}
+    g = coefficient_function("sqrt(-alpha_deg)", (), CN)
+    with pytest.raises(ExpressionValueError) as error:
+        g(1.0)
+    assert str(error.value) == (
+        f"{CN} has no value at alpha_deg = 1 deg: sqrt(-1) is not defined."
+    )
+
+
+@pytest.mark.parametrize(
+    "text, controls, message",
+    [
+        (
+            "x + mach",
+            (),
+            f"{CN} uses 'x', which is not known. {coefficient_allowed()}",
+        ),
+        (
+            "flap * 2",
+            (),
+            f"{CN} uses 'flap', which is not known. {coefficient_allowed()}",
+        ),
+        (
+            "0.4 + 0.1 * M**2",
+            (),
+            f"{CN} uses 'M' (the Mach number), which it cannot depend on. "
+            f"{coefficient_allowed()}",
+        ),
+        (
+            "2 * alpha +",
+            (),
+            f"{CN} cannot be read at its end: it is not a valid expression.",
+        ),
+        (
+            "alpha + alpha_deg",
+            (),
+            f"{CN} uses both alpha and alpha_deg, the same angle in rad and "
+            "in degrees: use one of them.",
+        ),
+        (
+            "",
+            ("flap",),
+            f"{CN} is empty: write it with the angles alpha, beta, "
+            "alpha_total and phi in rad (alpha_deg, beta_deg, alpha_total_deg "
+            "and phi_deg in degrees), mach, reynolds, the reduced rates "
+            "pitch_rate, yaw_rate and roll_rate, the control flap, such as "
+            "0.4 + 0.1 * mach**2.",
+        ),
+    ],
+)
+def test_a_coefficient_refused_in_plain_words(text, controls, message):
+    assert coefficient_problems(text, controls, CN) == [message]
+    with pytest.raises(ValueError):
+        coefficient_function(text, controls, CN)
+
+
+def test_what_a_coefficient_can_use_names_the_controls():
+    assert coefficient_allowed(("flap",)).startswith(
+        "It can use the angles alpha, beta, alpha_total and phi in rad "
+        "(alpha_deg, beta_deg, alpha_total_deg and phi_deg in degrees), "
+        "mach, reynolds, the reduced rates pitch_rate, yaw_rate and "
+        "roll_rate, the control flap, numbers, + - * / ** // %"
+    )
+    assert ", the controls flap and rudder, numbers" in coefficient_allowed(
+        ("flap", "rudder")
+    )
+
+
+@pytest.mark.parametrize(
+    "control, what",
+    [
+        ("e", "the constant e"),
+        ("pi", "the constant pi"),
+        ("sin", "the function sin"),
+        ("max", "the function max"),
+        ("mach", "the variable mach (the Mach number)"),
+    ],
+)
+def test_a_control_named_like_a_word_of_the_expression_is_refused(
+    control, what
+):
+    assert coefficient_problems("2 * alpha", (control,), CN) == [
+        f"{CN} cannot be read: the control '{control}' is named like "
+        f"{what}, and the expression could not tell them apart. Rename the "
+        "control."
+    ]
+
+
+def test_a_coefficient_pickles_and_copies_with_its_named_arguments():
+    import inspect
+
+    f = coefficient_function("flap * mach + 1", ("flap",), CN)
+    for copied in (pickle.loads(pickle.dumps(f)), copy.deepcopy(f)):
+        assert (copied.text, copied.variables, copied.name) == (
+            f.text,
+            ("mach", "flap"),
+            CN,
+        )
+        assert list(inspect.signature(copied).parameters) == ["mach", "flap"]
+        assert copied(2.0, 0.5) == 2.0
+
+
+def test_rocketpy_reads_a_coefficient_by_its_arguments():
+    from rocketpy.rocket.aero_surface.aero_coefficient import AeroCoefficient
+
+    coefficient = AeroCoefficient(
+        coefficient_function("0.4 + 0.1 * mach**2 + flap", ("flap",), CN),
+        control_variables=("flap",),
+        name="cA",
+    )
+    assert coefficient.depends_on == ("mach", "flap")
+    # alpha, beta, mach, reynolds, the three rates, then the control
+    assert coefficient(0, 0, 2.0, 0, 0, 0, 0, 0.1) == pytest.approx(0.9)

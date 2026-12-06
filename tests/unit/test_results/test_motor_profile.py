@@ -440,7 +440,7 @@ def _level(tank: dict, level, **changes):
 
 
 def test_a_sphere():
-    """Half full by its level: the volume and the centres of half spheres."""
+    """Half full by its level: the volume and the centers of half spheres."""
     r = 0.1
     profile = _tank_profile(_level(SPHERE, 0.0))
     (tank,) = profile.tanks
@@ -451,7 +451,7 @@ def test_a_sphere():
     assert tank.liquid_volume[0] == pytest.approx(volume / 2, rel=1e-4)
     assert tank.gas_volume[0] == pytest.approx(volume / 2, rel=1e-4)
     assert tank.liquid_mass[0] == pytest.approx(1000 * volume / 2, rel=1e-4)
-    # The centre of a half sphere is 3/8 of its radius from the middle.
+    # The center of a half sphere is 3/8 of its radius from the middle.
     liquid, gas = 1000 * volume / 2, 1.2 * volume / 2
     center = (-3 * r / 8 * liquid + 3 * r / 8 * gas) / (liquid + gas)
     assert profile.curves.center_of_propellant_mass[0] == pytest.approx(

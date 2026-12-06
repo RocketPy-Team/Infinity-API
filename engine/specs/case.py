@@ -99,6 +99,8 @@ def _problem(error: Mapping, data: object) -> Problem:
         # Where the thrust came from is a form of its own: its fields are
         # placed under it.
         field = ".".join(names)
+    if stage == "rocket":
+        field = _coefficient_field(names) or field
     message = _message(error, field, discriminator)
     tank = _tank_index(loc) if stage == "motor" else None
     if tank is not None and "tanks" in names:
@@ -108,6 +110,17 @@ def _problem(error: Mapping, data: object) -> Problem:
         said = _tank_message(error, inside) or message
         message = f"Tank {tank + 1}: {said[0].lower()}{said[1:]}"
     return Problem(stage=stage, part=part, field=field, message=message)
+
+
+def _coefficient_field(names: list[str]) -> Optional[str]:
+    """The key of the coefficient a location goes through, whatever inside
+    it the error is about: ``coefficients.cN`` for a generic surface,
+    ``aerodynamics.coefficients.cN`` for the model of the whole rocket.
+    None for a location that goes through none."""
+    for i, name in enumerate(names[:-1]):
+        if name == "coefficients":
+            return ".".join(names[: i + 2])
+    return None
 
 
 def _tank_index(loc: Sequence) -> Optional[int]:
@@ -188,6 +201,10 @@ def _walk(
     part: Optional[str] = None
     path: list = []
     current = data
+    # The data whose discriminator's value was passed over: a field of the
+    # same name after it (the whole rocket's ``coefficients``, of the kind
+    # "coefficients") is a field.
+    tagged = None
     for i, element in enumerate(loc):
         last = i == len(loc) - 1
         # The stage the location starts with is not a field.
@@ -205,9 +222,11 @@ def _walk(
         if not isinstance(element, str):
             break
         if isinstance(current, dict):
-            is_tag = any(
+            is_tag = current is not tagged and any(
                 current.get(key) == element for key in _DISCRIMINATORS
             )
+            if is_tag and not last:
+                tagged = current
             if element in current and not (is_tag and not last):
                 if is_field:
                     names.append(element)

@@ -347,9 +347,9 @@ def test_a_broken_table_file_is_a_problem():
 @pytest.mark.parametrize(
     "body, field",
     [
-        ({"name": "t.csv", "text": LEVEL, "columns": 4}, "columns"),
+        ({"name": "t.csv", "text": LEVEL, "columns": 13}, "columns"),
+        ({"name": "t.csv", "text": LEVEL, "columns": 1}, "columns"),
         ({"name": "", "text": LEVEL, "columns": 2}, "name"),
-        ({"name": "t.csv", "text": LEVEL}, "columns"),
     ],
 )
 def test_a_table_file_body_that_does_not_validate(body, field):
@@ -357,6 +357,28 @@ def test_a_table_file_body_that_does_not_validate(body, field):
     assert resp.status_code == 422
     (found,) = resp.json()["problems"]
     assert (found["stage"], found["field"]) == ("motor", field)
+
+
+def test_a_table_file_of_any_width_with_its_header():
+    text = "alpha,mach,beta,cN\n0,0,0,0\n0.1,0,0,0.2\n0,1,0,0\n0,0,1,0\n"
+    for columns in (4, None):
+        body = {"name": "cn.csv", "text": text}
+        if columns is not None:
+            body["columns"] = columns
+        resp = client.post("/cases/motor/table-file", json=body)
+        assert resp.status_code == 200
+        found = resp.json()
+        assert found["problems"] == []
+        assert found["header"] == ["alpha", "mach", "beta", "cN"]
+        assert found["rows"][1] == [0.1, 0.0, 0.0, 0.2]
+
+
+def test_a_table_file_without_a_header_has_none():
+    resp = client.post(
+        "/cases/motor/table-file",
+        json={"name": "t.csv", "text": "0,1\n1,2\n", "columns": 2},
+    )
+    assert resp.json()["header"] is None
 
 
 def test_rows_read_from_a_file_are_flown():

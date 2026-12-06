@@ -3,7 +3,12 @@ import copy
 import pytest
 from pydantic import ValidationError
 
-from engine.specs.rocket import PART_KINDS, RocketSpec
+from engine.specs.rocket import (
+    PART_KINDS,
+    CoefficientExpression,
+    CoefficientTable,
+    RocketSpec,
+)
 from tests.unit.test_specs.calisto import CALISTO_CASE
 
 CALISTO = CALISTO_CASE["rocket"]
@@ -359,11 +364,54 @@ def test_trapezoidal_fins_take_a_sweep_length_or_angle_not_both():
         RocketSpec.model_validate(_with_part(part))
 
 
-def test_a_fin_set_has_more_than_two_fins():
+def test_a_fin_set_has_at_least_one_fin():
     part = _part("canards")
-    part["n"] = 2
-    with pytest.raises(ValidationError, match="greater than or equal to 3"):
+    part["n"] = 0
+    with pytest.raises(ValidationError, match="greater than or equal to 1"):
         RocketSpec.model_validate(_with_part(part))
+
+
+@pytest.mark.parametrize(
+    "changes, around",
+    [
+        ({"n": 1}, [(0.0, 0.0)]),
+        ({"n": 2, "cant_angle": 1.5}, [(0.0, 1.5), (180.0, 1.5)]),
+        (
+            {"n": 2, "angular_positions": [90, 270], "cant_angles": [1, -1]},
+            [(90.0, 1.0), (270.0, -1.0)],
+        ),
+        ({"n": 1, "angular_positions": [45]}, [(45.0, 0.0)]),
+    ],
+)
+def test_a_fin_set_of_one_or_two_fins_places_and_cants_each(changes, around):
+    part = {**_part("canards"), **changes}
+    spec = RocketSpec.model_validate(_with_part(part))
+    (fins,) = [p for p in spec.parts if p.id == "canards"]
+    assert fins.fins_around() == around
+    _round_trips(spec)
+
+
+@pytest.mark.parametrize("field", ["angular_positions", "cant_angles"])
+def test_any_number_of_fins_can_be_given_one_by_one(field):
+    part = {**_part("canards"), "n": 3, field: [0, 100, 250]}
+    spec = RocketSpec.model_validate(_with_part(part))
+    assert spec.parts[-1].one_by_one
+    plain = RocketSpec.model_validate(_with_part({**_part("canards"), "n": 3}))
+    assert not plain.parts[-1].one_by_one
+
+
+@pytest.mark.parametrize(
+    "n, field, given, said",
+    [
+        (2, "angular_positions", [0], "needs 2 angular positions"),
+        (1, "cant_angles", [0, 1], "needs 1 cant angle,"),
+    ],
+)
+def test_each_fins_angles_are_one_per_fin(n, field, given, said):
+    part = {**_part("canards"), "n": n, field: given}
+    with pytest.raises(ValidationError, match=said) as e:
+        RocketSpec.model_validate(_with_part(part))
+    assert e.value.errors()[0]["loc"][-1] == field
 
 
 def test_the_nose_shape_is_read_as_rocketpy_reads_it():
@@ -520,6 +568,62 @@ def test_generic_surface_coefficients_are_checked(coefficients, message):
         RocketSpec.model_validate(_with_part(surface))
 
 
+LINEAR_COEFFICIENTS = {
+    "cN_alpha": {"variables": ["mach"], "points": [[0.0, 2.0], [1.0, 3.0]]},
+    "cA_0": 0.4,
+    "cm_q": -2.0,
+    "cN_beta": 0.1,
+}
+
+
+def test_a_linear_generic_surface_takes_derivatives():
+    surface = {
+        **_part("body-lift"),
+        "coefficients": LINEAR_COEFFICIENTS,
+        "linear": True,
+        "axisymmetric": True,
+    }
+    spec = RocketSpec.model_validate(_with_part(surface))
+    built = spec.parts[-1]
+    assert (built.linear, built.axisymmetric) == (True, True)
+    assert sorted(built.coefficients) == sorted(LINEAR_COEFFICIENTS)
+    _round_trips(spec)
+
+
+def test_a_generic_surface_is_not_linear_and_not_axisymmetric():
+    built = RocketSpec.model_validate(_with_part(_part("body-lift"))).parts[-1]
+    assert (built.linear, built.axisymmetric) == (False, False)
+
+
+def test_derivatives_are_refused_without_the_linear_model():
+    surface = {**_part("body-lift"), "coefficients": LINEAR_COEFFICIENTS}
+    with pytest.raises(ValidationError) as error:
+        RocketSpec.model_validate(_with_part(surface))
+    # cm_q is not named: a rate derivative is a name of both models.
+    assert "cA_0, cN_alpha, cN_beta: the generic model" in str(error.value)
+
+
+def test_coefficients_are_refused_with_the_linear_model():
+    surface = {**_part("body-lift"), "linear": True}
+    with pytest.raises(ValidationError, match="cN: the linear model"):
+        RocketSpec.model_validate(_with_part(surface))
+
+
+def test_only_the_linear_model_is_axisymmetric():
+    surface = {**_part("body-lift"), "axisymmetric": True}
+    with pytest.raises(ValidationError, match="Only the linear model"):
+        RocketSpec.model_validate(_with_part(surface))
+
+
+@pytest.mark.parametrize(
+    "name", ["cN_gamma", "cN_alpha_q", "cl_", "cX_0", "cL_alpha2"]
+)
+def test_a_name_of_neither_model_is_refused(name):
+    surface = {**_part("body-lift"), "coefficients": {name: 0.1}}
+    with pytest.raises(ValidationError, match="pattern"):
+        RocketSpec.model_validate(_with_part({**surface, "linear": True}))
+
+
 def test_air_brakes_drag_is_a_table_of_level_mach_and_coefficient():
     brakes = _part("air-brakes")
     brakes["drag_coefficient_curve"] = {"points": [[0.0, 0.5]]}
@@ -527,15 +631,39 @@ def test_air_brakes_drag_is_a_table_of_level_mach_and_coefficient():
         RocketSpec.model_validate(_with_part(brakes))
 
 
-def test_a_center_of_mass_eccentricity_is_given_alone():
+def test_the_three_eccentricities_are_given_together_or_apart():
     spec = RocketSpec.model_validate(
         _rocket(eccentricity={"cp": [0.001, 0], "thrust": [0, 0.002]})
     )
     assert spec.eccentricity.cp == (0.001, 0)
-    with pytest.raises(ValidationError, match="give it alone"):
-        RocketSpec.model_validate(
-            _rocket(eccentricity={"cm": [0.001, 0], "cp": [0.001, 0]})
+    assert spec.eccentricity.cm is None
+    spec = RocketSpec.model_validate(
+        _rocket(eccentricity={"cm": [0.001, 0], "thrust": [0, 0.002]})
+    )
+    assert spec.eccentricity.cm == (0.001, 0)
+    assert spec.eccentricity.thrust == (0, 0.002)
+
+
+def test_a_coefficient_table_takes_only_rocketpys_ways_of_reading_it():
+    def model(**table):
+        curve = {"variables": ["mach"], "points": [[0, 0.4], [1, 0.5]]}
+        return {
+            "kind": "coefficients",
+            "coefficients": {"cA": {**curve, **table}},
+            "reynolds_length": 2.5,
+        }
+
+    spec = RocketSpec.model_validate(
+        _rocket(
+            aerodynamics=model(interpolation="akima", extrapolation="zero")
         )
+    )
+    table = spec.aerodynamics.coefficients["cA"]
+    assert (table.interpolation, table.extrapolation) == ("akima", "zero")
+    assert spec.aerodynamics.reynolds_length == 2.5
+    for wrong in ({"interpolation": "smooth"}, {"extrapolation": "linear"}):
+        with pytest.raises(ValidationError):
+            RocketSpec.model_validate(_rocket(aerodynamics=model(**wrong)))
 
 
 def test_the_aerodynamics_of_a_whole_rocket_model():
@@ -547,7 +675,209 @@ def test_the_aerodynamics_of_a_whole_rocket_model():
     }
     spec = RocketSpec.model_validate(_rocket(aerodynamics=aerodynamics))
     assert spec.aerodynamics.overwrite is True
+    assert spec.aerodynamics.linear is False
     _round_trips(spec)
+
+
+def test_a_linear_whole_rocket_model():
+    aerodynamics = {
+        "kind": "coefficients",
+        "coefficients": LINEAR_COEFFICIENTS,
+        "linear": True,
+        "axisymmetric": True,
+        "overwrite": True,
+    }
+    spec = RocketSpec.model_validate(_rocket(aerodynamics=aerodynamics))
+    assert (spec.aerodynamics.linear, spec.aerodynamics.axisymmetric) == (
+        True,
+        True,
+    )
+    _round_trips(spec)
+
+
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        ({"coefficients": LINEAR_COEFFICIENTS}, "the generic model"),
+        ({"coefficients": {"cA": 0.5}, "linear": True}, "the linear model"),
+        ({"coefficients": {"cA": 0.5}, "axisymmetric": True}, "Only the"),
+    ],
+)
+def test_a_whole_rocket_model_takes_the_names_of_its_model(changes, message):
+    aerodynamics = {"kind": "coefficients", **changes}
+    with pytest.raises(ValidationError, match=message):
+        RocketSpec.model_validate(_rocket(aerodynamics=aerodynamics))
+
+
+# Coefficients written as expressions
+
+
+def _surface_with(coefficients: dict, controls=("flap",)) -> dict:
+    return {
+        **_part("body-lift"),
+        "coefficients": coefficients,
+        "controls": list(controls),
+        "control_defaults": None,
+        "control_limits": None,
+    }
+
+
+def _whole_rocket_with(coefficients: dict) -> dict:
+    return _rocket(
+        aerodynamics={"kind": "coefficients", "coefficients": coefficients}
+    )
+
+
+def _refusal(data: dict) -> dict:
+    """The one error of ``data`` as a rocket, as pydantic gives it."""
+    with pytest.raises(ValidationError) as error:
+        RocketSpec.model_validate(data)
+    (found,) = error.value.errors()
+    return found
+
+
+def test_the_three_forms_of_a_coefficient_are_told_apart_by_their_shape():
+    coefficients = {
+        "cA": 0.4,
+        "cN": {"variables": ["alpha"], "points": [[-0.1, -1.0], [0.1, 1.0]]},
+        "cm": {"expression": "-0.5 * alpha + 0.1 * flap"},
+    }
+    spec = RocketSpec.model_validate(_with_part(_surface_with(coefficients)))
+    built = spec.parts[-1].coefficients
+    assert built["cA"] == 0.4
+    assert isinstance(built["cN"], CoefficientTable)
+    assert isinstance(built["cm"], CoefficientExpression)
+    assert built["cm"].expression == "-0.5 * alpha + 0.1 * flap"
+    _round_trips(spec)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [{"curve": [[0, 1]]}, {}, [1, 2], None],
+    ids=["an unknown object", "an empty object", "a list", "nothing"],
+)
+def test_a_coefficient_of_no_form_is_refused_in_one_message(value):
+    found = _refusal(_with_part(_surface_with({"cN": value})))
+    assert found["type"] == "coefficient_form"
+    assert found["msg"] == (
+        "Input should be a number, a table (with variables and points) or "
+        "an expression (with expression)."
+    )
+
+
+def test_a_table_and_an_expression_are_refused_for_what_they_are():
+    table = {"cN": {"variables": ["alpha"], "points": [[0.0, 0.1, 0.2]]}}
+    found = _refusal(_with_part(_surface_with(table)))
+    assert "2 values" in found["msg"]
+    found = _refusal(_with_part(_surface_with({"cN": {"expression": 3}})))
+    assert found["type"] == "string_type"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "0.4 + 0.1 * mach**2",
+        "2 * alpha if mach < 1 else 1.5 * alpha",
+        "flap * (1 - mach / 4) + reynolds / 1e7",
+        "sin(alpha_deg * pi / 180) + phi",
+        "0.3",
+    ],
+)
+def test_an_expression_a_surface_accepts(text):
+    surface = _surface_with({"cN": {"expression": text}})
+    spec = RocketSpec.model_validate(_with_part(surface))
+    assert spec.parts[-1].coefficients["cN"].expression == text
+
+
+@pytest.mark.parametrize(
+    "text, controls, said",
+    [
+        ("2 * x", ("flap",), "uses 'x', which is not known."),
+        ("2 * alpha +", ("flap",), "cannot be read at its end"),
+        ("alpha[0]", ("flap",), "indexing with [ ] is not allowed"),
+        ("2 * flap", (), "uses 'flap', which is not known."),
+        (
+            "2 * alpha",
+            ("e",),
+            "the control 'e' is named like the constant e",
+        ),
+    ],
+    ids=[
+        "an unknown name",
+        "a syntax error",
+        "indexing",
+        "a control the surface does not have",
+        "a control named like a word of the expression",
+    ],
+)
+def test_an_expression_a_surface_refuses_is_refused_on_its_coefficient(
+    text, controls, said
+):
+    surface = _surface_with({"cA": 0.1, "cN": {"expression": text}}, controls)
+    found = _refusal(_with_part(surface))
+    assert found["loc"][-2:] == ("coefficients", "cN")
+    assert found["msg"].startswith("The expression of cN ")
+    assert said in found["msg"]
+
+
+def test_the_whole_rocket_model_accepts_an_expression():
+    spec = RocketSpec.model_validate(
+        _whole_rocket_with({"cA": {"expression": "0.3 + 0.1 * mach**2"}})
+    )
+    assert spec.aerodynamics.coefficients["cA"].expression == (
+        "0.3 + 0.1 * mach**2"
+    )
+    _round_trips(spec)
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("0.3 + flap", "uses 'flap', which is not known."),
+        ("0.3 + * mach", "cannot be read at character"),
+    ],
+    ids=["a control, which it has none of", "a syntax error"],
+)
+def test_the_whole_rocket_model_refuses_an_expression_on_its_coefficient(
+    text, said
+):
+    found = _refusal(_whole_rocket_with({"cA": {"expression": text}}))
+    assert found["loc"][-2:] == ("coefficients", "cA")
+    assert found["msg"].startswith("The expression of cA ")
+    assert said in found["msg"]
+
+
+def test_a_coefficient_refused_is_placed_on_its_key():
+    from engine.specs.case import FlightCase, problems_from_validation
+    from tests.unit.test_specs.calisto import CALISTO_CASE
+
+    case = copy.deepcopy(CALISTO_CASE)
+    expression = _surface_with({"cN": {"expression": "2 * x"}})
+    table = {
+        **_surface_with({"cA": {"variables": ["mach"], "points": [[0.0]]}}),
+        "id": "vanes",
+        "name": "Vanes",
+    }
+    case["rocket"]["parts"] += [expression, table]
+    case["rocket"]["aerodynamics"] = {
+        "kind": "coefficients",
+        "coefficients": {"cA": {"expression": "flap"}},
+    }
+    with pytest.raises(ValidationError) as error:
+        FlightCase.model_validate(case)
+    found = problems_from_validation(error.value, case)
+    assert {(p.part, p.field) for p in found} == {
+        ("body-lift", "coefficients.cN"),
+        ("vanes", "coefficients.cA"),
+        (None, "aerodynamics.coefficients.cA"),
+    }
+    by_field = {p.field: p.message for p in found}
+    assert by_field["coefficients.cN"].startswith(
+        "The expression of cN uses 'x'"
+    )
+    assert by_field["aerodynamics.coefficients.cA"].startswith(
+        "The expression of cA uses 'flap'"
+    )
 
 
 @pytest.mark.parametrize(

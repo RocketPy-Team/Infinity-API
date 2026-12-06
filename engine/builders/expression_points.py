@@ -1,6 +1,7 @@
 """An expression a person is typing, read at points for a small plot of it:
-an expression of the time at evenly spaced times, or one of the
-temperature and the pressure at every temperature at every pressure.
+an expression of the time at evenly spaced times, one of the Mach number
+at evenly spaced Mach numbers, or one of the temperature and the pressure
+at every temperature at every pressure.
 
 The text is read by ``engine.builders.expressions``, as a tank's formula
 is, never run as code; no RocketPy is needed. What cannot be read is a
@@ -16,6 +17,7 @@ from typing import Optional
 import numpy as np
 
 from engine.builders.expressions import (
+    OF_MACH,
     OF_STATE,
     OF_TIME,
     ExpressionValueError,
@@ -29,11 +31,15 @@ from engine.specs.common import problem
 NAME = "The expression"
 
 
+_VARIABLES = {"time": OF_TIME, "state": OF_STATE, "mach": OF_MACH}
+
+
 def expression_points(request: ExpressionPointsRequest) -> ExpressionPoints:
     """The rows of ``request``'s expression at its points: (t, value) for
-    an expression of the time, (T, p, value) for one of the state, every
-    temperature at each pressure in turn."""
-    variables = OF_TIME if request.of == "time" else OF_STATE
+    an expression of the time, (M, value) for one of the Mach number,
+    (T, p, value) for one of the state, every temperature at each pressure
+    in turn."""
+    variables = _VARIABLES[request.of]
     problems = expression_problems(request.text, variables, NAME)
     if problems:
         return ExpressionPoints(
@@ -84,7 +90,7 @@ def expression_points(request: ExpressionPointsRequest) -> ExpressionPoints:
 
 def _points(request: ExpressionPointsRequest) -> list[tuple[float, ...]]:
     """Where the expression is read, in the order of the rows."""
-    if request.of == "time":
+    if request.of != "state":
         times = np.linspace(request.start, request.end, request.points)
         return [(float(t),) for t in times]
     return [

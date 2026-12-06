@@ -12,20 +12,25 @@ from rocketpy import (
     ContinuousController,
     ControlFins,
     Controller,
+    EllipticalFin,
     EllipticalFins,
     Environment,
+    Fin,
     Fins,
     Flight,
     ForceEffector,
+    FreeFormFin,
     FreeFormFins,
     GenericSurface,
     GnssReceiver,
     Gyroscope,
+    LinearGenericSurface,
     NoseCone,
     Rocket,
     SolidMotor,
     Tail,
     ThrustEffector,
+    TrapezoidalFin,
     TrapezoidalFins,
 )
 
@@ -252,6 +257,119 @@ def test_a_fin_set(motor, fins, rocketpy_class):
     assert (type(surface), surface.n, z) == (rocketpy_class, 4, -1.04)
 
 
+def _fins_of(rocket):
+    """(fin, z position) of each of RocketPy's single fins."""
+    return _surfaces(rocket, Fin)
+
+
+def test_one_fin_is_a_single_fin_named_after_the_set(motor):
+    scope = CodeScope()
+    rocket = _build(
+        motor, NOSE, {**FINS, "n": 1, "cant_angle": 1.0}, scope=scope
+    )
+    ((fin, z),) = _fins_of(rocket)
+    assert _surfaces(rocket, Fins) == []
+    assert (
+        type(fin),
+        fin.name,
+        fin.angular_position,
+        fin.cant_angle,
+        fin.rocket_radius,
+        z,
+    ) == (TrapezoidalFin, "Fins", 0, 1.0, 0.0635, -1.04)
+    assert scope.parts.fins == (fin,)
+
+
+def test_two_fins_at_their_angles_with_their_cants(motor):
+    two = {
+        **FINS,
+        "n": 2,
+        "radius": 0.07,
+        "angular_positions": [30, 200],
+        "cant_angles": [1.0, -2.0],
+    }
+    scope = CodeScope()
+    rocket = _build(motor, NOSE, two, scope=scope)
+    fins = _fins_of(rocket)
+    assert [
+        (f.name, f.angular_position, f.cant_angle, f.rocket_radius, z)
+        for f, z in fins
+    ] == [
+        ("Fins 1", 30, 1.0, 0.07, -1.04),
+        ("Fins 2", 200, -2.0, 0.07, -1.04),
+    ]
+    assert scope.parts.fins == tuple(f for f, _ in fins)
+
+
+def test_fins_one_by_one_each_have_their_body_radius(motor):
+    three = {**FINS, "n": 3, "radius": 0.07, "radii": [0.05, None, 0.06]}
+    fins = _fins_of(_build(motor, NOSE, three))
+    assert [f.rocket_radius for f, _ in fins] == [0.05, 0.07, 0.06]
+
+
+def test_two_fins_are_opposite_with_the_sets_cant_by_default(motor):
+    two = {**FINS, "n": 2, "cant_angle": 0.5}
+    fins = _fins_of(_build(motor, NOSE, two))
+    assert [(f.angular_position, f.cant_angle) for f, _ in fins] == [
+        (0, 0.5),
+        (180, 0.5),
+    ]
+
+
+def test_two_fins_opposite_have_the_lift_of_four_in_one_plane(motor):
+    """Fins at 90 and 270 degrees lift in the pitch plane as a set of 4
+    does; at 0 and 180 they lift in the yaw plane only."""
+    four = _build(motor, NOSE, FINS, TAIL)
+    across = {**FINS, "n": 2, "angular_positions": [90, 270]}
+    pitch = _build(motor, NOSE, across, TAIL)
+    yaw = _build(motor, NOSE, {**FINS, "n": 2}, TAIL)
+    nothing = _build(motor, NOSE, TAIL)
+    assert (
+        pitch.static_margin(0),
+        yaw.static_margin_yaw(0),
+        yaw.static_margin(0),
+    ) == pytest.approx(
+        (
+            four.static_margin(0),
+            four.static_margin(0),
+            nothing.static_margin(0),
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "fins, rocketpy_class",
+    [
+        ({}, TrapezoidalFin),
+        (
+            {
+                "fins_kind": "elliptical",
+                "tip_chord": None,
+                "airfoil": {
+                    "lift_coefficient": {"points": [[0, 0], [10, 0.9]]},
+                    "unit": "degrees",
+                },
+            },
+            EllipticalFin,
+        ),
+        (
+            {
+                "fins_kind": "free_form",
+                "root_chord": None,
+                "tip_chord": None,
+                "span": None,
+                "shape_points": [[0, 0], [0.08, 0.1], [0.12, 0.1], [0.12, 0]],
+            },
+            FreeFormFin,
+        ),
+    ],
+)
+def test_two_fins_of_each_kind(motor, fins, rocketpy_class):
+    fins = _without_none({**FINS, **fins, "n": 2})
+    built = _fins_of(_build(motor, fins))
+    assert [type(f) for f, _ in built] == [rocketpy_class] * 2
+
+
 def test_a_tail(motor):
     ((surface, z),) = _surfaces(_build(motor, TAIL), Tail)
     assert (surface.bottom_radius, z) == (0.0435, -1.194656)
@@ -297,6 +415,59 @@ def test_a_generic_surface(motor):
         0.5,
         ("canard.deflection",),
     )
+
+
+LINEAR_SURFACE = {
+    "id": "body-lift",
+    "name": "Body lift",
+    "kind": "generic_surface",
+    "reference_area": 0.01,
+    "reference_length": 0.1,
+    "coefficients": {
+        "cN_alpha": {
+            "variables": ["mach"],
+            "points": [[0.0, 2.0], [1.0, 3.0]],
+        },
+        "cm_alpha": -1.0,
+        "cA_0": 0.2,
+    },
+    "linear": True,
+    "axisymmetric": True,
+    "position": 0.5,
+}
+
+
+def test_a_linear_generic_surface(motor):
+    rocket = _build(motor, LINEAR_SURFACE)
+    ((built, z),) = _surfaces(rocket, GenericSurface)
+    # alpha, beta, mach and the three rates
+    at = (0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0)
+    assert (type(built), built.name, z) == (
+        LinearGenericSurface,
+        "Body lift",
+        0.5,
+    )
+    assert built.cN_alpha.get_value_opt(*at) == pytest.approx(2.5)
+    # Axisymmetric: the yaw plane is the pitch plane turned.
+    assert built.cY_beta.get_value_opt(*at) == pytest.approx(-2.5)
+    assert built.cn_beta.get_value_opt(*at) == pytest.approx(1.0)
+    assert built.cA(*at) == pytest.approx(0.2)
+
+
+def test_a_generic_surface_is_not_linear_unless_asked(motor):
+    surface = {**LINEAR_SURFACE, "linear": False, "axisymmetric": False}
+    surface["coefficients"] = {"cA": 0.2, "cm_q": -1.0}
+    ((built, _),) = _surfaces(_build(motor, surface), GenericSurface)
+    assert type(built) is GenericSurface
+
+
+def test_a_linear_surface_rocketpy_refuses_is_a_problem_on_its_coefficients(
+    motor,
+):
+    surface = {**LINEAR_SURFACE, "coefficients": {"cY_beta": -2.0}}
+    (found,) = _refused(motor, surface)
+    assert (found.part, found.field) == ("body-lift", "coefficients")
+    assert "axisymmetric=True" in found.message
 
 
 def test_a_parachute(motor):
@@ -358,6 +529,39 @@ def test_control_fins_take_the_place_of_the_fin_set_they_turn(motor):
         control_fins.control_defaults["fin_1"],
         control_fins.control_limits["fin_4"],
     ) == ([], -1.04, 4, 0.25, pytest.approx(math.radians(2)), (-0.2, 0.2))
+
+
+def test_control_fins_turn_two_fins_at_their_angles(motor):
+    two = {
+        **FINS,
+        "n": 2,
+        "angular_positions": [90, 270],
+        "cant_angles": [2.0, -1.0],
+    }
+    scope = CodeScope()
+    rocket = _build(motor, NOSE, two, TAIL_FINS, TAIL, scope=scope)
+    ((control_fins, z),) = _surfaces(rocket, ControlFins)
+    assert (
+        _fins_of(rocket),
+        z,
+        control_fins.n,
+        control_fins.angular_positions,
+        control_fins.control_defaults,
+        scope.parts.fins is control_fins,
+    ) == (
+        [],
+        -1.04,
+        2,
+        (90, 270),
+        pytest.approx({"fin_1": math.radians(2), "fin_2": math.radians(-1)}),
+        True,
+    )
+
+
+def test_control_fins_turn_one_fin(motor):
+    rocket = _build(motor, NOSE, {**FINS, "n": 1}, TAIL_FINS, TAIL)
+    ((control_fins, _),) = _surfaces(rocket, ControlFins)
+    assert (control_fins.n, control_fins.angular_positions) == (1, (0,))
 
 
 def test_control_fins_have_the_aerodynamics_of_the_fins_they_turn(motor):
@@ -601,6 +805,50 @@ def test_a_center_of_mass_eccentricity_moves_the_other_two(motor):
     ) == (0.001, -0.002, -0.001)
 
 
+def test_an_eccentricity_given_with_the_center_of_mass_keeps_its_value(motor):
+    rocket = _build(
+        motor,
+        NOSE,
+        FINS,
+        eccentricity={"cm": [0.001, 0.002], "thrust": [0, 0.003]},
+    )
+    assert (
+        rocket.cm_eccentricity_x,
+        rocket.cp_eccentricity_x,
+        rocket.cp_eccentricity_y,
+        rocket.thrust_eccentricity_x,
+        rocket.thrust_eccentricity_y,
+    ) == (0.001, -0.001, -0.002, 0, 0.003)
+
+
+def test_a_table_says_how_it_is_read_between_and_past_its_points(motor):
+    curve = {"variables": ["mach"], "points": [[0, 0.4], [1, 0.5], [2, 0.6]]}
+    surface = {
+        "id": "g",
+        "name": "Vanes",
+        "kind": "generic_surface",
+        "reference_area": 0.01,
+        "reference_length": 0.1,
+        "reynolds_length": 2.5,
+        "coefficients": {
+            "cA": {**curve, "extrapolation": "zero"},
+            "cl": {**curve, "interpolation": "akima"},
+            "cm": curve,
+        },
+    }
+    rocket = _build(motor, NOSE, FINS, surface)
+    built = rocket.aerodynamic_surfaces.get_by_type(GenericSurface)[-1]
+    assert built.reynolds_length == 2.5
+    assert (built.cA.extrapolation, built.cA.interpolation) == ("zero", None)
+    assert (built.cl.extrapolation, built.cl.interpolation) == (None, "akima")
+    assert (built.cm.extrapolation, built.cm.interpolation) == (None, None)
+    at = [0] * len(built.independent_vars)
+    at[built.independent_vars.index("mach")] = 3
+    # Past its points: 0 where it was asked, the last value otherwise.
+    assert built.cA(*at) == 0
+    assert built.cm(*at) == pytest.approx(0.6)
+
+
 WHOLE_ROCKET = {
     "kind": "coefficients",
     "file": {"name": "calisto_cfd.csv"},
@@ -636,6 +884,191 @@ def test_whole_rocket_aerodynamics_in_place_of_the_parts(motor):
         ],
         0,
     )
+
+
+LINEAR_WHOLE_ROCKET = {
+    "kind": "coefficients",
+    "coefficients": {"cN_alpha": 10.0, "cm_q": -20.0, "cA_0": 0.45},
+    "linear": True,
+    "axisymmetric": True,
+}
+
+
+def test_a_linear_whole_rocket_model_added_to_the_parts(motor):
+    rocket = _build(motor, NOSE, FINS, aerodynamics=LINEAR_WHOLE_ROCKET)
+    assert [type(surface) for surface, _ in rocket.aerodynamic_surfaces] == [
+        NoseCone,
+        TrapezoidalFins,
+        LinearGenericSurface,
+    ]
+
+
+def test_a_linear_whole_rocket_model_in_place_of_the_parts(motor):
+    whole = {**LINEAR_WHOLE_ROCKET, "overwrite": True, "position": 0.1}
+    with pytest.warns(UserWarning, match="were cleared"):
+        rocket = _build(motor, NOSE, FINS, aerodynamics=whole)
+    ((surface, position),) = rocket.aerodynamic_surfaces
+    # alpha, beta, mach and the three rates
+    at = (0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0)
+    assert (type(surface), position.z, surface.name) == (
+        LinearGenericSurface,
+        0.1,
+        "Full body aerodynamics",
+    )
+    assert surface.reference_area == pytest.approx(rocket.area)
+    assert surface.cY_beta.get_value_opt(*at) == pytest.approx(-10.0)
+    assert surface.cn_r.get_value_opt(*at) == pytest.approx(-20.0)
+    assert rocket.power_off_drag(0.5) == 0
+
+
+# Coefficients written as expressions
+
+EXPRESSION_SURFACE = {
+    "id": "vanes",
+    "name": "Vanes",
+    "kind": "generic_surface",
+    "reference_area": 0.01,
+    "reference_length": 0.1,
+    "coefficients": {
+        "cN": {"expression": "2 * alpha if mach < 1 else 1.5 * alpha"},
+        "cA": {"expression": "0.4 + 0.1 * mach**2"},
+        "cl": {"expression": "0.5 * deflection * (1 - mach / 4)"},
+        "cm": {"expression": "-0.1 - 0.2"},
+    },
+    "controls": ["deflection"],
+    "position": 0.5,
+}
+
+
+def _at(surface, **values) -> list[float]:
+    """Every variable of ``surface`` in its order, 0 unless given."""
+    return [values.get(name, 0.0) for name in surface.independent_vars]
+
+
+def test_a_coefficient_written_as_an_expression(motor):
+    rocket = _build(motor, EXPRESSION_SURFACE)
+    ((built, _),) = _surfaces(rocket, GenericSurface)
+    assert built.cN.depends_on == ("alpha", "mach")
+    assert built.cA.depends_on == ("mach",)
+    assert built.cN(*_at(built, alpha=0.1, mach=0.5)) == pytest.approx(0.2)
+    assert built.cN(*_at(built, alpha=0.1, mach=2.0)) == pytest.approx(0.15)
+    assert built.cA(*_at(built, mach=2.0)) == pytest.approx(0.8)
+
+
+def test_an_expression_can_use_a_control(motor):
+    ((built, _),) = _surfaces(
+        _build(motor, EXPRESSION_SURFACE), GenericSurface
+    )
+    assert built.cl.depends_on == ("mach", "deflection")
+    at = _at(built, mach=2.0, deflection=0.2)
+    assert built.cl(*at) == pytest.approx(0.05)
+
+
+def test_an_expression_of_no_variable_is_given_as_its_number(motor):
+    ((built, _),) = _surfaces(
+        _build(motor, EXPRESSION_SURFACE), GenericSurface
+    )
+    assert built.cm.depends_on == ()
+    assert built.cm(*_at(built, alpha=0.3, mach=1.5)) == pytest.approx(-0.3)
+
+
+def test_a_surface_with_expressions_survives_a_copy(motor):
+    """The engine sends a built rocket with dill; RocketPy's own Functions
+    keep plain pickle from it whatever its coefficients."""
+    import dill
+
+    ((built, _),) = _surfaces(
+        _build(motor, EXPRESSION_SURFACE), GenericSurface
+    )
+    copied = dill.loads(dill.dumps(built))
+    assert copied.cA.depends_on == ("mach",)
+    assert copied.cA(*_at(copied, mach=2.0)) == pytest.approx(0.8)
+
+
+def test_the_linear_model_with_a_derivative_of_mach(motor):
+    surface = {
+        **LINEAR_SURFACE,
+        "coefficients": {
+            "cN_alpha": {"expression": "2 + mach"},
+            "cA_0": {"expression": "0.2"},
+        },
+    }
+    ((built, _),) = _surfaces(_build(motor, surface), GenericSurface)
+    assert type(built) is LinearGenericSurface
+    assert built.cN_alpha.depends_on == ("mach",)
+    at = _at(built, mach=0.5)
+    assert built.cN_alpha.get_value_opt(*at) == pytest.approx(2.5)
+    # Axisymmetric: the yaw plane is the pitch plane turned.
+    assert built.cY_beta.get_value_opt(*at) == pytest.approx(-2.5)
+    assert built.cA(*at) == pytest.approx(0.2)
+
+
+def test_a_whole_rocket_model_with_expressions(motor):
+    whole = {
+        "kind": "coefficients",
+        "coefficients": {
+            "cN": {"expression": "2 * alpha"},
+            "cY": {"expression": "-2 * beta"},
+            "cA": {"expression": "0.3 + 0.1 * mach**2"},
+        },
+    }
+    rocket = _build(motor, NOSE, FINS, aerodynamics=whole)
+    surface, _ = rocket.aerodynamic_surfaces[-1]
+    assert surface.name == "Full body aerodynamics"
+    assert surface.cA.depends_on == ("mach",)
+    assert surface.cA(*_at(surface, mach=2.0)) == pytest.approx(0.7)
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        (
+            "1 / alpha",
+            "has no value at alpha = 0 rad: division by zero. RocketPy reads "
+            "every coefficient with its variables at 0 when it builds the "
+            "surface, so it needs a value there.",
+        ),
+        (
+            "1 / (mach - mach)",
+            "has no value at mach = 0: division by zero, and it has none "
+            "with every variable at 0.1 either.",
+        ),
+    ],
+)
+def test_an_expression_with_no_value_is_a_problem_on_its_coefficient(
+    motor, text, said
+):
+    surface = {
+        **EXPRESSION_SURFACE,
+        "coefficients": {"cA": 0.1, "cN": {"expression": text}},
+    }
+    (found,) = _refused(motor, surface)
+    assert (found.stage, found.part, found.field) == (
+        "rocket",
+        "vanes",
+        "coefficients.cN",
+    )
+    assert found.message == f"The expression of cN {said}"
+    whole = {
+        "kind": "coefficients",
+        "coefficients": {"cA": {"expression": text}},
+    }
+    (found,) = _refused(motor, NOSE, aerodynamics=whole)
+    assert (found.stage, found.part, found.field) == (
+        "rocket",
+        None,
+        "aerodynamics.coefficients.cA",
+    )
+    assert found.message == f"The expression of cA {said}"
+
+
+def test_an_expression_with_no_value_away_from_zero_alone_is_built(motor):
+    surface = {
+        **EXPRESSION_SURFACE,
+        "coefficients": {"cA": {"expression": "sqrt(0.05 - mach)"}},
+    }
+    ((built, _),) = _surfaces(_build(motor, surface), GenericSurface)
+    assert built.cA(*_at(built)) == pytest.approx(math.sqrt(0.05))
 
 
 # The parts in scope.parts
@@ -811,6 +1244,14 @@ def test_a_turned_fin_set_rocketpy_refuses_is_a_problem_of_the_fin_set(
 ):
     (found,) = _refused(motor, NOSE, BAD_FINS, TAIL_FINS)
     assert (found.part, found.field) == ("fins", "shape_points")
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_two_fins_rocketpy_refuses_are_a_problem_of_the_fin_set(motor, turned):
+    parts = [NOSE, {**BAD_FINS, "n": 2}] + ([TAIL_FINS] if turned else [])
+    (found,) = _refused(motor, *parts)
+    assert (found.part, found.field) == ("fins", "shape_points")
+    assert found.message.startswith("Fins: ")
 
 
 def test_a_rocket_rocketpy_refuses_is_a_problem_without_a_part(motor):

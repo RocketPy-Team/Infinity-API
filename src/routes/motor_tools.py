@@ -123,11 +123,13 @@ def download_thrustcurve(request: ThrustCurveDownloadRequest) -> ThrustPoints:
 def read_table_file_route(request: TableFileRequest) -> TablePoints:
     """
     The rows of a table file the app read (.csv: rows of numbers separated
-    by commas, one header line at most), each of ``columns`` numbers, for a
-    tank's table: 2 for a value against time or a profile, 3 for a density
-    against temperature and pressure. For 2 columns the first must grow. A
-    file that cannot be read has a problem on ``text`` naming the line, and
-    no rows.
+    by commas, one header line at most), each of ``columns`` numbers: 2 for
+    a value against time or a profile, 3 for a density against temperature
+    and pressure, up to 12 for a coefficient against several variables.
+    Left out, every row holds as many numbers as the first, 2 at least. For
+    2 columns the first must grow. ``header`` has the names of the columns
+    when the first line is one of names, else None. A file that cannot be
+    read has a problem on ``text`` naming the line, and no rows.
     """
     with tracer.start_as_current_span("read_table_file"):
         return read_table_file(request.name, request.text, request.columns)
