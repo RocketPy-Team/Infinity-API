@@ -293,3 +293,32 @@ def run_atmosphere_fetch(request: dict, *, report: Callable) -> dict:
         ).model_dump(mode="json")
     report(1.0, "done", None)
     return AtmosphereFetched(profile=profile).model_dump(mode="json")
+
+
+def run_monte_carlo_study(
+    request: dict, *, report: Callable, stop=None
+) -> dict:
+    """Fly a Monte Carlo study of a flight case (``engine.specs.study``) in
+    this process, or in worker processes it starts when the study runs in
+    parallel. Returns a ``StudyResult``. A study that cannot start is not
+    an error of the job: its result has status "failed" and its problems.
+    When ``stop`` is set, the study ends after the flights in progress, and
+    the result has status "stopped" and the flights flown.
+    """
+    report(0.01, "loading", "Reading the study")
+    from engine.builders.study import run_study
+    from engine.specs.study import StudyRequest
+
+    result = run_study(
+        StudyRequest.model_validate(request), report=report, stop=stop
+    )
+    flown = result.flights - result.kept
+    report(
+        1.0,
+        "done",
+        None,
+        done=flown,
+        total=flown,
+        failed=result.failed,
+    )
+    return result.model_dump(mode="json")

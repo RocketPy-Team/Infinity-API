@@ -25,6 +25,7 @@ from src.routes import (
     rocket,
     rocket_tools,
     simulations,
+    studies,
 )
 from src.middleware import RocketPyGZipMiddleware
 from engine.exceptions import EngineValidationError
@@ -43,6 +44,8 @@ rest_app.include_router(motor.router)
 rest_app.include_router(rocket.router)
 rest_app.include_router(simulations.router)
 rest_app.include_router(cases.router)
+rest_app.include_router(studies.case_router)
+rest_app.include_router(studies.router)
 rest_app.include_router(environment_tools.router)
 rest_app.include_router(motor_tools.router)
 rest_app.include_router(rocket_tools.router)

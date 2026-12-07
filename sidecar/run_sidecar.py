@@ -43,6 +43,7 @@ def build_sidecar_app():
         rocket,
         rocket_tools,
         simulations,
+        studies,
     )
 
     app = FastAPI(
@@ -64,6 +65,10 @@ def build_sidecar_app():
         rocket.router,
         simulations.router,
         cases.router,
+        # Monte Carlo studies of a case: the catalogue's router first, as
+        # in src/api.py.
+        studies.case_router,
+        studies.router,
         environment_tools.router,
         motor_tools.router,
         rocket_tools.router,

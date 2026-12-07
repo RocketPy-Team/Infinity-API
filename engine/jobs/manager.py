@@ -6,7 +6,9 @@ Design (ARCHITECTURE.md sec.3, "Job execution"):
   runs in its own **worker process** (spawn context, cross-platform).
 - Submit returns a ``job_id`` immediately; the worker streams **progress**
   events back over a queue; the final **result** is cached and retrievable.
-- Jobs are **cancellable** — the worker process is terminated.
+- Jobs are **cancellable**: the worker process is terminated. A job
+  submitted as *stoppable* is asked to stop instead, and returns what it
+  has done so far as its result; asked a second time, it is terminated.
 - Results are cached by a **spec hash**, so re-submitting an identical spec is
   served instantly without recomputation.
 
@@ -47,14 +49,20 @@ def _job_entry(target, args, kwargs, out_queue):
     """
 
     def report(
-        fraction: float, stage: str = "", message: Optional[str] = None
+        fraction: float,
+        stage: str = "",
+        message: Optional[str] = None,
+        **counts: Optional[int],
     ):
+        """``counts`` are ``done``, ``total`` and ``failed``, for a job made
+        of many items."""
         out_queue.put(
             {
                 "type": "progress",
                 "fraction": float(fraction),
                 "stage": stage,
                 "message": message,
+                **counts,
             }
         )
 
@@ -79,6 +87,8 @@ class _Job:
     process: Any = None
     queue: Any = None
     cancel_requested: bool = False
+    # Set to ask a stoppable job to stop and return what it has.
+    stop: Any = None
     condition: threading.Condition = field(default_factory=threading.Condition)
     # (loop, asyncio.Queue) pairs for streaming subscribers
     subscribers: list = field(default_factory=list)
@@ -111,12 +121,16 @@ class JobManager:
         kwargs: Optional[dict] = None,
         *,
         hash_key: Optional[str] = None,
+        stoppable: bool = False,
     ) -> JobView:
         """Submit ``target`` to a worker process, or serve a cached result.
 
         ``target`` must be an importable top-level callable accepting a
         keyword-only ``report`` callback. If ``hash_key`` matches a previously
         completed job, the cached result is attached and no process is spawned.
+        A ``stoppable`` target also takes a keyword-only ``stop`` event: when
+        it is set, the target stops early and returns what it has, which is
+        not cached.
         """
         kwargs = kwargs or {}
         job_id = uuid.uuid4().hex
@@ -141,6 +155,9 @@ class JobManager:
 
             job = _Job(job_id=job_id, spec_hash=hash_key)
             self._jobs[job_id] = job
+            if stoppable:
+                job.stop = self._ctx.Event()
+                kwargs = {**kwargs, "stop": job.stop}
             out_queue = self._ctx.Queue()
             proc = self._ctx.Process(
                 target=_job_entry,
@@ -194,16 +211,26 @@ class JobManager:
                         fraction=msg["fraction"],
                         stage=msg["stage"] or "running",
                         message=msg["message"],
+                        done=msg.get("done"),
+                        total=msg.get("total"),
+                        failed=msg.get("failed"),
                     )
                 self._notify(job)
             elif kind == "result":
-                if job.spec_hash is not None:
+                stopped = job.stop is not None and job.stop.is_set()
+                if job.spec_hash is not None and not stopped:
                     with self._lock:
                         self._cache[job.spec_hash] = msg["result"]
                 with job.condition:
                     job.result = msg["result"]
-                    job.progress = JobProgress(
-                        fraction=1.0, stage="done", message=None
+                    # The counts of the last report stay: how many flights
+                    # a study flew, and how many failed.
+                    job.progress = job.progress.model_copy(
+                        update={
+                            "fraction": 1.0,
+                            "stage": "done",
+                            "message": None,
+                        }
                     )
                 self._finalize(job, JobStatus.COMPLETED)
                 return
@@ -253,6 +280,10 @@ class JobManager:
         if job is None:
             return None
         if job.status.is_terminal:
+            return job.view()
+        if job.stop is not None and not job.stop.is_set():
+            # Asked to stop: it returns what it has as its result.
+            job.stop.set()
             return job.view()
         job.cancel_requested = True
         try:

@@ -40,6 +40,17 @@ class JobProgress(BaseModel):
     )
     stage: str = Field(default="queued", description="Human-readable phase.")
     message: Optional[str] = None
+    # Counted progress, for a job made of many items, such as the flights of
+    # a Monte Carlo study; absent for other jobs.
+    done: Optional[int] = Field(
+        default=None, description="Items done so far, such as flights."
+    )
+    total: Optional[int] = Field(
+        default=None, description="Items asked for."
+    )
+    failed: Optional[int] = Field(
+        default=None, description="Items that failed so far."
+    )
 
 
 class JobView(BaseModel):

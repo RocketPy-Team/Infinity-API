@@ -81,3 +81,74 @@ def test_failed_job_surfaces_error():
     final = mgr.wait(view.job_id, timeout=30)
     assert final.status is JobStatus.FAILED
     assert final.error and "dummy job asked to fail" in final.error
+
+
+def _study(flights: int, **run) -> dict:
+    """A Monte Carlo study of the Calisto, flown to its apogee only."""
+    import copy
+
+    from tests.unit.test_specs.calisto import CALISTO_CASE
+
+    case = copy.deepcopy(CALISTO_CASE)
+    case["flight"]["terminate_on_apogee"] = True
+    return {
+        "case": case,
+        "study": {
+            "varied": [
+                {
+                    "id": "mass",
+                    "of": {"stage": "rocket", "argument": "mass"},
+                    "draw": {"kind": "normal", "b": 0.5},
+                }
+            ],
+            "recorded": ["apogee"],
+            "run": {
+                "stop": {"kind": "count", "flights": flights},
+                "seed": 3,
+                **run,
+            },
+        },
+    }
+
+
+def test_a_study_reports_its_flights():
+    from engine.jobs.runner import run_monte_carlo_study
+
+    mgr = JobManager()
+    view = mgr.submit(
+        run_monte_carlo_study, args=(_study(2),), stoppable=True
+    )
+    final = mgr.wait(view.job_id, timeout=120)
+    assert final.status is JobStatus.COMPLETED
+    assert (final.progress.done, final.progress.total) == (2, 2)
+    assert final.progress.failed == 0
+    assert mgr.get_result(view.job_id)["status"] == "done"
+
+
+def test_a_stopped_study_completes_with_what_it_flew():
+    """Its cancel asks it to stop: the job completes, its result holds the
+    flights flown, and it is not cached."""
+    from engine.jobs.runner import run_monte_carlo_study
+
+    mgr = JobManager()
+    for parallel in (False, True):
+        key = spec_hash({"study": parallel})
+        view = mgr.submit(
+            run_monte_carlo_study,
+            args=(_study(200, parallel=parallel, workers=2),),
+            hash_key=key,
+            stoppable=True,
+        )
+        deadline = time.monotonic() + 120
+        while (mgr.get(view.job_id).progress.done or 0) < 1:
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+        mgr.cancel(view.job_id)
+        final = mgr.wait(view.job_id, timeout=120)
+        assert final.status is JobStatus.COMPLETED
+        result = mgr.get_result(view.job_id)
+        assert result["status"] == "stopped"
+        assert 1 <= result["flights"] < 200
+        again = mgr.submit(run_monte_carlo_study, args=({},), hash_key=key)
+        assert again.cached is False
+        mgr.cancel(again.job_id)
