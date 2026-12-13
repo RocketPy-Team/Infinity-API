@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse, RedirectResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.requests import RequestsInstrumentor
@@ -111,6 +112,20 @@ async def validation_exception_handler(
 mcp_app = build_mcp(rest_app).http_app(path="/", stateless_http=True)
 
 
+class _McpPathNormalizerMiddleware:
+    """Rewrite exact /mcp to /mcp/ so clients work with or without /."""
+
+    def __init__(self, asgi_app: ASGIApp) -> None:
+        self.app = asgi_app
+
+    async def __call__(
+        self, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        if scope["type"] == "http" and scope.get("path") == "/mcp":
+            scope = {**scope, "path": "/mcp/"}
+        await self.app(scope, receive, send)
+
+
 @asynccontextmanager
 async def _lifespan(fastapi_app: FastAPI):
     configure_telemetry()
@@ -129,6 +144,7 @@ app = FastAPI(
     lifespan=_lifespan,
 )
 
+app.add_middleware(_McpPathNormalizerMiddleware)
 app.mount("/mcp", mcp_app)
 app.mount("/", rest_app)
 
