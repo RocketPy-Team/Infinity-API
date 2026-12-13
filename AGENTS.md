@@ -1,13 +1,13 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-Source code lives in `src/`, with FastAPI entrypoints in `src/api.py` and domain layers grouped by concern (`controllers/`, `services/`, `repositories/`, `models/`, `routes/`, `views/`). Shared settings and helpers sit in `src/settings/` and `src/utils.py`. Tests mirror this layout under `tests/unit/` and `tests/integration/` for focused and end-to-end coverage. Deployment assets stay at the root (`Dockerfile`, `compose.yaml`, `Makefile`), while virtualenv tooling is kept in `infinity_env/`.
+Source code lives in `src/`, with FastAPI entrypoints in `src/api.py` and domain layers grouped by concern (`controllers/`, `services/`, `repositories/`, `models/`, `routes/`, `views/`). Shared settings and helpers sit in `src/settings/` and `src/utils.py`. Tests mirror this layout under `tests/unit/` and `tests/integration/` for focused and end-to-end coverage. Deployment assets stay at the root (`Dockerfile`, `compose.yaml`, `Makefile`), while dependencies are managed via `pyproject.toml` and `uv.lock` (`.venv/`).
 
 ## Build, Test, and Development Commands
-- `python3 -m pip install -r requirements.txt` prepares runtime dependencies; add `requirements-dev.txt` for local tooling.
+- `uv sync` prepares runtime and development dependencies in `.venv/` (use `uv sync --no-dev` for runtime only).
 - `make format` runs Black and Ruff autofixes across `src/` and `tests/`.
 - `make lint` executes Flake8 and Pylint with the repository presets.
-- `make test` wraps `pytest` with the configured `tests/` path.
+- `make test` wraps `uv run pytest` with the configured `tests/` path.
 - `make dev` starts Uvicorn on `http://localhost:3000` with hot reload.
 - `docker-compose up --build -d` (from `compose.yaml`) builds and runs the API plus MongoDB in containers; use `make clean` to prune stacks.
 

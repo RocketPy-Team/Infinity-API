@@ -16,6 +16,40 @@ classifiers = [
   "Development Status :: Production",
   "Programming Language :: Python"
 ]
+dependencies = [
+  "dill>=0.3.8",
+  "python-dotenv>=1.0.0",
+  "python-multipart>=0.0.20",
+  "fastapi>=0.115.0",
+  "uvloop>=0.21.0; sys_platform != 'win32'",
+  "pydantic>=2.10.0",
+  "numpy>=2.0.0",
+  "scipy>=1.14.0",
+  "pymongo>=4.15.0",
+  "jsonpickle>=4.0.0",
+  "gunicorn>=23.0.0",
+  "uvicorn>=0.30.0",
+  "rocketpy>=1.14.0,<2.0.0",
+  "uptrace>=1.30.0",
+  "opentelemetry-instrumentation-fastapi>=0.50b0",
+  "opentelemetry-instrumentation-requests>=0.50b0",
+  "opentelemetry-api>=1.30.0",
+  "opentelemetry-sdk>=1.30.0",
+  "tenacity>=9.0.0",
+  "fastmcp>=2.0.0",
+]
+
+[dependency-groups]
+dev = [
+  "fastapi-cli[standard]>=0.0.32",
+  "pytest>=8.0.0",
+  "pytest-asyncio>=0.24.0",
+  "httpx>=0.28.0",
+  "ruff>=0.11.0",
+  "black>=25.0.0",
+  "flake8>=7.0.0",
+  "pylint>=3.3.0",
+]
 
 [project.urls]
 Homepage = "http://api.rocketpy.org/"
@@ -27,6 +61,7 @@ Repository = "https://github.com/RocketPy-Team/infinity-api"
 pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "--import-mode=importlib"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.black]
 line-length = 79
@@ -56,6 +91,7 @@ disable = """
     protected-access,
     import-outside-toplevel,
     too-many-statements,
+    useless-return,
 """
 
 [tool.ruff]

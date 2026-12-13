@@ -1,4 +1,6 @@
+from datetime import datetime, timezone
 import json
+import math
 import os
 import tempfile
 from typing import Self, Tuple
@@ -140,12 +142,29 @@ class FlightService:
 
     @staticmethod
     def _extract_environment(env) -> EnvironmentModel:
+        date = getattr(env, "date", None)
+        if isinstance(date, (list, tuple)):
+            dt_attr = getattr(env, "datetime_date", None)
+            if isinstance(dt_attr, datetime):
+                date = dt_attr
+            elif len(date) >= 3:
+                date = datetime(
+                    int(date[0]),
+                    int(date[1]),
+                    int(date[2]),
+                    int(date[3]) if len(date) > 3 else 0,
+                    int(date[4]) if len(date) > 4 else 0,
+                    int(date[5]) if len(date) > 5 else 0,
+                    tzinfo=timezone.utc,
+                )
+            else:
+                date = None
         return EnvironmentModel(
             latitude=env.latitude,
             longitude=env.longitude,
             elevation=env.elevation,
             atmospheric_model_type=env.atmospheric_model_type,
-            date=env.date,
+            date=date,
         )
 
     @staticmethod
@@ -337,13 +356,16 @@ class FlightService:
         tail = None
 
         for surface, position in rocket.aerodynamic_surfaces:
-            match position:
-                case (_, _, z):
-                    pos_z = z
-                case [_, _, z]:
-                    pos_z = z
-                case _:
-                    pos_z = position
+            if hasattr(position, "z"):
+                pos_z = float(position.z)
+            else:
+                match position:
+                    case (_, _, z):
+                        pos_z = z
+                    case [_, _, z]:
+                        pos_z = z
+                    case _:
+                        pos_z = position
 
             match surface:
                 case RocketPyNoseCone():
@@ -467,6 +489,8 @@ class FlightService:
                 "verbose",
             )
             if (val := getattr(flight, attr, None)) is not None
+            and isinstance(val, (int, float))
+            and (isinstance(val, bool) or math.isfinite(val))
         }
 
         return FlightModel(
