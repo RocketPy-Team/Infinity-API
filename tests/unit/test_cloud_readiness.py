@@ -1,0 +1,119 @@
+"""Tests for FastAPI Cloud readiness, logging, telemetry, and lifespan."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from httpx import ASGITransport, AsyncClient
+import pytest
+
+from src.api import app
+from src.repositories.interface import RepositoryInterface
+from src.telemetry import configure_telemetry, get_app_version
+
+
+def test_import_src_does_not_create_app_log(tmp_path):
+    repo_root = Path(__file__).resolve().parents[2]
+    env = os.environ.copy()
+    env.pop("LOG_FILE", None)
+    env["PYTHONPATH"] = str(repo_root)
+    result = subprocess.run(
+        [sys.executable, "-c", "import src"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "app.log").exists()
+
+
+def test_configure_telemetry_skips_when_dsn_missing(monkeypatch):
+    monkeypatch.setattr("src.telemetry._TELEMETRY_CONFIGURED", False)
+    with patch("src.telemetry.Secrets.get_secret", return_value=None):
+        with patch(
+            "src.telemetry.uptrace.configure_opentelemetry"
+        ) as mock_cfg:
+            assert configure_telemetry(force=True) is False
+            mock_cfg.assert_not_called()
+
+
+def test_configure_telemetry_runs_when_dsn_present(monkeypatch):
+    monkeypatch.setattr("src.telemetry._TELEMETRY_CONFIGURED", False)
+    values = {
+        "UPTRACE_DSN": "https://key@api.uptrace.dev/1",
+        "OTEL_SERVICE_NAME": "infinity-api-test",
+        "DEPLOYMENT_ENVIRONMENT": "staging",
+    }
+    with patch(
+        "src.telemetry.Secrets.get_secret",
+        side_effect=values.get,
+    ):
+        with patch(
+            "src.telemetry.uptrace.configure_opentelemetry"
+        ) as mock_cfg:
+            assert configure_telemetry(force=True) is True
+            mock_cfg.assert_called_once_with(
+                dsn="https://key@api.uptrace.dev/1",
+                service_name="infinity-api-test",
+                service_version=get_app_version(),
+                deployment_environment="staging",
+            )
+
+
+@pytest.mark.asyncio
+async def test_app_lifespan_closes_repositories_and_serves_routes():
+    with patch(
+        "src.api.configure_telemetry", return_value=False
+    ) as mock_telem:
+        with patch.object(
+            RepositoryInterface,
+            "close_all",
+            new_callable=AsyncMock,
+        ) as mock_close:
+            async with app.router.lifespan_context(app):
+                transport = ASGITransport(app=app)
+                async with AsyncClient(
+                    transport=transport, base_url="http://test"
+                ) as client:
+                    health = await client.get("/health")
+                    assert health.status_code == 200
+                    assert health.json() == {"health": "Everything OK!"}
+
+                    root = await client.get("/", follow_redirects=False)
+                    assert root.status_code == 307
+                    assert root.headers["location"] == "/redoc"
+
+                    docs = await client.get("/docs")
+                    assert docs.status_code == 200
+
+                    schema = await client.get("/openapi.json")
+                    assert schema.status_code == 200
+                    assert schema.json()["info"]["version"] == (
+                        get_app_version()
+                    )
+            mock_telem.assert_called_once()
+            mock_close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_repository_close_all_closes_async_and_sync_clients():
+    mock_instance = MagicMock()
+    mock_instance._client = MagicMock()
+    mock_instance._client.close = AsyncMock()
+    mock_instance._initialized = True
+    mock_instance._initialized_event = MagicMock()
+
+    with patch.dict(
+        RepositoryInterface._global_instances,
+        {RepositoryInterface: mock_instance},
+        clear=True,
+    ):
+        await RepositoryInterface.close_all()
+
+    mock_instance._client.close.assert_awaited_once()
+    mock_instance._initialized_event.clear.assert_called_once()
+    assert mock_instance._initialized is False

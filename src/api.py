@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import AsyncExitStack, asynccontextmanager
+
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
@@ -10,9 +12,10 @@ from opentelemetry.instrumentation.requests import RequestsInstrumentor
 
 from src import logger, parse_error
 from src.mcp.server import build_mcp
+from src.repositories.interface import RepositoryInterface
 from src.routes import environment, flight, motor, rocket
+from src.telemetry import configure_telemetry, get_app_version
 from src.utils import RocketPyGZipMiddleware
-
 
 rest_app = FastAPI(
     title="Infinity API",
@@ -38,7 +41,7 @@ def custom_openapi():
         return rest_app.openapi_schema
     openapi_schema = get_openapi(
         title="RocketPy Infinity-API",
-        version="3.0.0",
+        version=get_app_version(),
         description=(
             "<p style='font-size: 18px;'>RocketPy Infinity-API is a RESTful Open API for RocketPy, a rocket flight simulator.</p>"
             "<br/>"
@@ -105,13 +108,25 @@ async def validation_exception_handler(
 
 
 # --- MCP server mounted under /mcp -------
-mcp_app = build_mcp(rest_app).http_app(path="/")
+mcp_app = build_mcp(rest_app).http_app(path="/", stateless_http=True)
+
+
+@asynccontextmanager
+async def _lifespan(fastapi_app: FastAPI):
+    configure_telemetry()
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(mcp_app.lifespan(fastapi_app))
+        try:
+            yield
+        finally:
+            await RepositoryInterface.close_all()
+
 
 app = FastAPI(
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
-    lifespan=mcp_app.lifespan,
+    lifespan=_lifespan,
 )
 
 app.mount("/mcp", mcp_app)

@@ -1,22 +1,23 @@
 # src.__init__.py
 import logging
+import os
 import sys
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-# Creates log handlers
-file_handler = logging.FileHandler("app.log")
-stdout_handler = logging.StreamHandler(sys.stdout)
-
-# Creates log formatter and add it to handlers
 formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-file_handler.setFormatter(formatter)
-stdout_handler.setFormatter(formatter)
 
 if not logger.hasHandlers():
-    logger.addHandler(file_handler)
+    stdout_handler = logging.StreamHandler(sys.stdout)
+    stdout_handler.setFormatter(formatter)
     logger.addHandler(stdout_handler)
+
+    log_file = os.environ.get("LOG_FILE")
+    if log_file:
+        file_handler = logging.FileHandler(log_file)
+        file_handler.setFormatter(formatter)
+        logger.addHandler(file_handler)
 
 
 def parse_error(error):

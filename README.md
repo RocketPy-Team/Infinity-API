@@ -34,8 +34,13 @@ $ touch .env && echo MONGODB_CONNECTION_STRING="$ConnectionString" > .env
 - run docker compose: `docker-compose up --build -d`
 
 ### Standalone 
-- Dev: `uv run uvicorn src:app --reload --port 3000`
-- Prod: `uv run gunicorn -k uvicorn.workers.UvicornWorker src:app -b 0.0.0.0:3000`
+- Dev: `uv run fastapi dev src/api.py --port 3000` (or `uv run uvicorn src:app --reload --port 3000`)
+- Prod: `uv run fastapi run src/api.py --port 3000` (or `uv run gunicorn -k uvicorn.workers.UvicornWorker src:app -b 0.0.0.0:3000`)
+
+### FastAPI Cloud
+- Entrypoint is configured in `pyproject.toml` (`[tool.fastapi] entrypoint = "src.api:app"`), with `.fastapiignore` excluding tests and container files.
+- Continuous deployment runs via `.github/workflows/deploy.yml` using `uv run fastapi deploy`.
+- See [docs/fastapi-cloud-migration.md](docs/fastapi-cloud-migration.md) for setup, environment variables, custom domain DNS cutover, and App Runner teardown.
 
 ## MCP Server
 - The MCP bridge is mounted directly on the FastAPI app and is available at `/mcp` alongside the REST API.
@@ -43,13 +48,14 @@ $ touch .env && echo MONGODB_CONNECTION_STRING="$ConnectionString" > .env
 
 ## Project structure
 ```
-├── README.md    # this file
-├── requirements.txt
+├── README.md
+├── pyproject.toml
+├── uv.lock
 │   
-├── lib
-│   │   
-│   ├── api.py    # main app
-│   │── secrets.py
+├── src
+│   ├── api.py          # main FastAPI + MCP ASGI app
+│   ├── secrets.py      # env / .env secret access
+│   ├── telemetry.py    # OpenTelemetry / Uptrace initialization
 │   │   
 │   ├── controllers
 │   │   ├── interface.py
