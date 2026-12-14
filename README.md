@@ -39,7 +39,7 @@ $ touch .env && echo MONGODB_CONNECTION_STRING="$ConnectionString" > .env
 
 ### FastAPI Cloud
 - Entrypoint is configured in `pyproject.toml` (`[tool.fastapi] entrypoint = "src.api:app"`), with `.fastapiignore` excluding tests and container files.
-- Continuous deployment runs via `.github/workflows/deploy.yml` using `uv run fastapi deploy`.
+- Continuous deployment runs via `.github/workflows/deploy.yml` using `uv run fastapi deploy`, strictly gated to published non-prerelease GitHub Releases.
 - See [docs/fastapi-cloud-migration.md](docs/fastapi-cloud-migration.md) for setup, environment variables, custom domain DNS cutover, and App Runner teardown.
 
 ## MCP Server

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from httpx import ASGITransport, AsyncClient
 import pytest
+import yaml
 
 from src.api import app
 from src.repositories.interface import RepositoryInterface
@@ -117,3 +118,27 @@ async def test_repository_close_all_closes_async_and_sync_clients():
     mock_instance._client.close.assert_awaited_once()
     mock_instance._initialized_event.clear.assert_called_once()
     assert mock_instance._initialized is False
+
+
+def test_deploy_workflow_is_release_gated():
+    repo_root = Path(__file__).resolve().parents[2]
+    deploy_path = repo_root / ".github" / "workflows" / "deploy.yml"
+    workflow = yaml.safe_load(deploy_path.read_text(encoding="utf-8"))
+
+    triggers = workflow.get("on") or workflow.get(True)
+    assert isinstance(triggers, dict)
+    assert "push" not in triggers
+    assert "workflow_dispatch" not in triggers
+    assert triggers["release"]["types"] == ["published"]
+
+    expected_gate = (
+        "${{ !github.event.release.draft && "
+        "!github.event.release.prerelease }}"
+    )
+    for job_name in ("verify", "deploy"):
+        job = workflow["jobs"][job_name]
+        assert job["if"] == expected_gate
+        checkout = job["steps"][0]
+        assert (
+            checkout["with"]["ref"] == "${{ github.event.release.tag_name }}"
+        )

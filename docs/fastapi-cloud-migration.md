@@ -49,13 +49,9 @@ In the FastAPI Cloud dashboard (**App -> Details -> Environment Variables**, or 
 
 ## 4. Wire GitHub Actions Secrets for Continuous Deployment
 
-`.github/workflows/deploy.yml` already deploys on pushes to `master` (and manual `workflow_dispatch`) after running Ruff and unit tests. Provision the deploy token and push secrets to GitHub without overwriting `deploy.yml`:
+`.github/workflows/deploy.yml` is strictly release-gated: it runs only when a non-draft, non-prerelease GitHub Release is published (`release: types: [published]`), checking out `github.event.release.tag_name`, running Ruff and unit tests, and deploying that release tag to FastAPI Cloud. Cutting a release (e.g., `v3.2.0`) from `master` triggers the production deploy.
 
-```bash
-uv run fastapi cloud setup-ci --branch master --secrets-only
-```
-
-Verify `FASTAPI_CLOUD_TOKEN` and `FASTAPI_CLOUD_APP_ID` exist under **GitHub Settings -> Secrets and variables -> Actions** (or `gh secret list -R RocketPy-Team/Infinity-API`).
+Provision `FASTAPI_CLOUD_TOKEN` and `FASTAPI_CLOUD_APP_ID` under **GitHub Settings -> Secrets and variables -> Actions** (or via `uv run fastapi cloud setup-ci` / `gh secret set` without overwriting `deploy.yml`), and verify with `gh secret list -R RocketPy-Team/Infinity-API`.
 
 ## 5. Preview Smoke Tests
 

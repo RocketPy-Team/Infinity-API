@@ -1,10 +1,8 @@
 name: Deploy to FastAPI Cloud
 
 on:
-  push:
-    branches:
-      - master
-  workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -16,9 +14,12 @@ concurrency:
 jobs:
   verify:
     name: Verify before deploy
+    if: ${{ !github.event.release.draft && !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
         with:
@@ -34,19 +35,23 @@ jobs:
   deploy:
     name: Deploy to FastAPI Cloud
     needs: verify
+    if: ${{ !github.event.release.draft && !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.release.tag_name }}
           fetch-depth: 0
       - name: Set up uv
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
           python-version: "3.12"
+      - name: Install dependencies
+        run: uv sync --frozen
       - name: Deploy to FastAPI Cloud
-        run: uv run fastapi deploy
+        run: uv run --frozen fastapi deploy
         env:
           FASTAPI_CLOUD_TOKEN: ${{ secrets.FASTAPI_CLOUD_TOKEN }}
           FASTAPI_CLOUD_APP_ID: ${{ secrets.FASTAPI_CLOUD_APP_ID }}
