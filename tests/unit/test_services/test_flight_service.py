@@ -1,9 +1,20 @@
 """End-to-end service tests against the real rocketpy 1.14.x package."""
 
+from datetime import datetime, timezone
+import math
 from pathlib import Path
 import warnings
 
+import pytest
 import rocketpy
+from rocketpy import (
+    CylindricalTank,
+    Fluid,
+    LevelBasedTank,
+    LiquidMotor,
+    SphericalTank,
+    TankGeometry,
+)
 
 from src.models.environment import EnvironmentModel
 from src.models.flight import FlightModel
@@ -16,7 +27,9 @@ from src.models.sub.aerosurfaces import (
     RailButtons,
     Tail,
 )
+from src.services.environment import EnvironmentService
 from src.services.flight import FlightService
+from src.services.motor import MotorService
 from src.services.rocket import RocketService
 
 
@@ -174,3 +187,172 @@ def test_rocket_drawing_geometry_without_warnings():
         and rocketpy_dir in str(Path(w.filename).resolve())
     ]
     assert not rocketpy_deprecations
+
+
+def test_flight_rpy_roundtrip_preserves_custom_atmosphere_profiles():
+    launch_date = datetime(2026, 10, 18, 12, 0, tzinfo=timezone.utc)
+
+    # Case 1: dated custom_atmosphere with scalar wind and ISA p/T defaults
+    scalar_model = _sample_flight_model()
+    scalar_model.environment = EnvironmentModel(
+        latitude=39.3897,
+        longitude=-8.28896,
+        elevation=100.0,
+        atmospheric_model_type='custom_atmosphere',
+        date=launch_date,
+        wind_u=10.0,
+        wind_v=-5.0,
+    )
+    rpy_scalar = FlightService.from_flight_model(scalar_model).get_flight_rpy()
+    env_scalar, _, _, _ = FlightService.from_rpy(rpy_scalar).extract_models()
+    assert env_scalar.atmospheric_model_type == 'custom_atmosphere'
+    assert env_scalar.wind_u == pytest.approx(10.0)
+    assert env_scalar.wind_v == pytest.approx(-5.0)
+    assert env_scalar.pressure is None
+    assert env_scalar.temperature is None
+    rebuilt_scalar = EnvironmentService.from_env_model(env_scalar).environment
+    assert float(rebuilt_scalar.wind_velocity_x(0)) == pytest.approx(10.0)
+    assert float(rebuilt_scalar.wind_velocity_y(0)) == pytest.approx(-5.0)
+
+    # Case 2: tabular wind & temperature + custom scalar pressure
+    tabular_model = _sample_flight_model()
+    tabular_model.environment = EnvironmentModel(
+        latitude=39.3897,
+        longitude=-8.28896,
+        elevation=100.0,
+        atmospheric_model_type='custom_atmosphere',
+        date=launch_date,
+        wind_u=[(0.0, 2.0), (1000.0, 12.0)],
+        wind_v=[(0.0, -1.0), (1000.0, -3.0)],
+        pressure=100000.0,
+        temperature=[(0.0, 300.0), (1000.0, 290.0)],
+    )
+    rpy_tab = FlightService.from_flight_model(tabular_model).get_flight_rpy()
+    env_tab, _, _, _ = FlightService.from_rpy(rpy_tab).extract_models()
+    assert env_tab.pressure == pytest.approx(100000.0)
+    assert env_tab.wind_u == [(0.0, 2.0), (1000.0, 12.0)]
+    assert env_tab.wind_v == [(0.0, -1.0), (1000.0, -3.0)]
+    assert env_tab.temperature == [(0.0, 300.0), (1000.0, 290.0)]
+    rebuilt_tab = EnvironmentService.from_env_model(env_tab).environment
+    assert float(rebuilt_tab.wind_velocity_x(500.0)) == pytest.approx(7.0)
+    assert float(rebuilt_tab.pressure(500.0)) == pytest.approx(100000.0)
+    assert float(rebuilt_tab.temperature(500.0)) == pytest.approx(295.0)
+
+    # Standard atmosphere keeps custom profile fields unset
+    std_model = _sample_flight_model()
+    std_rpy = FlightService.from_flight_model(std_model).get_flight_rpy()
+    env_std, _, _, _ = FlightService.from_rpy(std_rpy).extract_models()
+    assert env_std.atmospheric_model_type == 'standard_atmosphere'
+    assert env_std.pressure is None
+    assert env_std.temperature is None
+    assert env_std.wind_u is None
+    assert env_std.wind_v is None
+
+
+def test_extract_tanks_preserves_spherical_cylindrical_and_varying_geometry():
+    gas = Fluid(name='N2', density=1.2)
+    liq = Fluid(name='LOX', density=1141.0)
+    sph_geom = SphericalTank(radius_function=0.2)
+    cyl_flat_geom = CylindricalTank(
+        radius_function=0.1, height=0.5, spherical_caps=False
+    )
+    cyl_caps_geom = CylindricalTank(
+        radius_function=0.1, height=0.5, spherical_caps=True
+    )
+    custom_const_geom = TankGeometry(geometry_dict={(0.0, 0.5): 0.08})
+    custom_var_geom = TankGeometry(
+        geometry_dict={(0.0, 0.4): lambda z: 0.1 + 0.05 * z}
+    )
+
+    motor = LiquidMotor(
+        thrust_source=[[0.0, 0.0], [0.2, 2000.0], [3.0, 0.0]],
+        dry_mass=5.0,
+        dry_inertia=(0.5, 0.5, 0.05),
+        nozzle_radius=0.05,
+        center_of_dry_mass_position=0.0,
+        burn_time=3.0,
+    )
+    tanks = [
+        LevelBasedTank(
+            name='sph',
+            geometry=sph_geom,
+            flux_time=(0.0, 3.0),
+            liquid=liq,
+            gas=gas,
+            liquid_height=0.05,
+        ),
+        LevelBasedTank(
+            name='cyl_flat',
+            geometry=cyl_flat_geom,
+            flux_time=(0.0, 3.0),
+            liquid=liq,
+            gas=gas,
+            liquid_height=0.05,
+        ),
+        LevelBasedTank(
+            name='cyl_caps',
+            geometry=cyl_caps_geom,
+            flux_time=(0.0, 3.0),
+            liquid=liq,
+            gas=gas,
+            liquid_height=0.05,
+        ),
+        LevelBasedTank(
+            name='custom_const',
+            geometry=custom_const_geom,
+            flux_time=(0.0, 3.0),
+            liquid=liq,
+            gas=gas,
+            liquid_height=0.05,
+        ),
+        LevelBasedTank(
+            name='custom_var',
+            geometry=custom_var_geom,
+            flux_time=(0.0, 3.0),
+            liquid=liq,
+            gas=gas,
+            liquid_height=0.05,
+        ),
+    ]
+    for idx, tank in enumerate(tanks):
+        motor.add_tank(tank, position=0.1 * idx)
+
+    extracted_motor = FlightService._extract_motor(motor)
+    assert extracted_motor.tanks is not None
+    by_name = {t.name: t for t in extracted_motor.tanks or []}
+
+    assert by_name['sph'].geometry.geometry_kind == 'spherical'
+    assert by_name['sph'].geometry.radius == pytest.approx(0.2)
+
+    assert by_name['cyl_flat'].geometry.geometry_kind == 'cylindrical'
+    assert by_name['cyl_flat'].geometry.spherical_caps is False
+    assert by_name['cyl_flat'].geometry.height == pytest.approx(0.5)
+
+    assert by_name['cyl_caps'].geometry.geometry_kind == 'cylindrical'
+    assert by_name['cyl_caps'].geometry.spherical_caps is True
+    assert by_name['cyl_caps'].geometry.height == pytest.approx(0.5)
+
+    assert by_name['custom_const'].geometry.geometry_kind == 'custom'
+    assert len(by_name['custom_const'].geometry.geometry) == 1
+    assert by_name['custom_const'].geometry.geometry[0][1] == pytest.approx(
+        0.08
+    )
+
+    assert by_name['custom_var'].geometry.geometry_kind == 'custom'
+    assert len(by_name['custom_var'].geometry.geometry) == 20
+
+    rebuilt_motor = MotorService.from_motor_model(extracted_motor).motor
+    rebuilt_by_name = {
+        entry['tank'].name: entry['tank']
+        for entry in rebuilt_motor.positioned_tanks
+    }
+    expected_volumes = {
+        'sph': 4.0 / 3.0 * math.pi * (0.2**3),
+        'cyl_flat': float(cyl_flat_geom.total_volume),
+        'cyl_caps': float(cyl_caps_geom.total_volume),
+        'custom_const': float(custom_const_geom.total_volume),
+        'custom_var': float(custom_var_geom.total_volume),
+    }
+    for name, expected_vol in expected_volumes.items():
+        actual_vol = float(rebuilt_by_name[name].geometry.total_volume)
+        assert actual_vol == pytest.approx(expected_vol, rel=1e-2)
