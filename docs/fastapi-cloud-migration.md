@@ -31,7 +31,7 @@ This runbook documents the code readiness changes and the operator steps to cut 
    [tool.fastapi]
    entrypoint = "src.api:app"
    ```
-   and `.fastapiignore` excludes tests, docs, Docker assets, and local caches.
+   and `.fastapicloudignore` excludes tests, docs, Docker assets, and local caches.
    The CLI prints the generated `https://<app>.fastapicloud.dev` URL and app ID.
 
 ## 3. Configure Environment Variables & Secrets
@@ -80,16 +80,18 @@ Before touching DNS, test the `.fastapicloud.dev` URL:
    - **If using Cloudflare**: set the `api.rocketpy.org` record to **DNS only (gray cloud)** until FastAPI Cloud finishes automated TLS certificate issuance and verification.
 4. Confirm HTTPS + healthcheck on the custom domain:
    ```bash
-   curl -fsSI https://api.rocketpy.org/health
+   curl -fsS https://api.rocketpy.org/health
    ```
 5. Check Jarvis (`https://app.rocketpy.org` / `https://app-stag.rocketpy.org`), which calls `https://api.rocketpy.org`, and verify a simulation succeeds in Jarvis.
 
 ## 7. Rollback Plan
 
+Keep the AWS App Runner service at minimum running capacity for **48–72 hours** post-cutover while monitoring FastAPI Cloud logs, error rates, and Uptrace traces (do not pause it during the rollback window, since pausing reduces compute capacity to zero).
+
 If an issue occurs right after DNS cutover:
 
-1. Repoint `api.rocketpy.org` DNS back to the AWS App Runner service domain (with 60s TTL, propagation takes ~1–2 minutes).
-2. Keep the App Runner service warm (paused/minimal instances) for **48–72 hours** post-cutover while monitoring FastAPI Cloud logs, error rates, and Uptrace traces.
+1. Ensure the AWS App Runner service is `Running` (if paused, resume it, wait until its status reaches `Running`, and validate `/health` against the App Runner domain before shifting traffic).
+2. Repoint `api.rocketpy.org` DNS back to the AWS App Runner service domain (with 60s TTL, propagation takes ~1–2 minutes).
 
 ## 8. AWS App Runner Teardown Checklist
 

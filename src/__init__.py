@@ -13,8 +13,15 @@ if not logger.hasHandlers():
     stdout_handler.setFormatter(formatter)
     logger.addHandler(stdout_handler)
 
-    log_file = os.environ.get("LOG_FILE")
-    if log_file:
+log_file = os.environ.get("LOG_FILE")
+if log_file:
+    target_path = os.path.abspath(log_file)
+    has_file_handler = any(
+        isinstance(handler, logging.FileHandler)
+        and os.path.abspath(handler.baseFilename) == target_path
+        for handler in logger.handlers
+    )
+    if not has_file_handler:
         file_handler = logging.FileHandler(log_file)
         file_handler.setFormatter(formatter)
         logger.addHandler(file_handler)

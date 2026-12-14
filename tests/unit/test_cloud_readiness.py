@@ -32,6 +32,35 @@ def test_import_src_does_not_create_app_log(tmp_path):
     assert not (tmp_path / "app.log").exists()
 
 
+def test_import_src_honors_log_file_with_root_logging_configured(tmp_path):
+    repo_root = Path(__file__).resolve().parents[2]
+    log_path = tmp_path / "custom.log"
+    env = os.environ.copy()
+    env["LOG_FILE"] = str(log_path)
+    env["PYTHONPATH"] = str(repo_root)
+    script = (
+        "import importlib, logging; "
+        "logging.basicConfig(level=logging.INFO, force=True); "
+        "import src; "
+        "importlib.reload(src); "
+        "src.logger.info('root-configured-log-check'); "
+        "file_handlers = [h for h in src.logger.handlers "
+        "if isinstance(h, logging.FileHandler)]; "
+        "assert len(file_handlers) == 1, file_handlers"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert log_path.exists()
+    assert "root-configured-log-check" in log_path.read_text(encoding="utf-8")
+
+
 def test_configure_telemetry_skips_when_dsn_missing(monkeypatch):
     monkeypatch.setattr("src.telemetry._TELEMETRY_CONFIGURED", False)
     with patch("src.telemetry.Secrets.get_secret", return_value=None):

@@ -38,7 +38,7 @@ $ touch .env && echo MONGODB_CONNECTION_STRING="$ConnectionString" > .env
 - Prod: `uv run fastapi run src/api.py --port 3000` (or `uv run gunicorn -k uvicorn.workers.UvicornWorker src:app -b 0.0.0.0:3000`)
 
 ### FastAPI Cloud
-- Entrypoint is configured in `pyproject.toml` (`[tool.fastapi] entrypoint = "src.api:app"`), with `.fastapiignore` excluding tests and container files.
+- Entrypoint is configured in `pyproject.toml` (`[tool.fastapi] entrypoint = "src.api:app"`), with `.fastapicloudignore` excluding tests and container files.
 - Continuous deployment runs via `.github/workflows/deploy.yml` using `uv run fastapi deploy`, strictly gated to published non-prerelease GitHub Releases.
 - See [docs/fastapi-cloud-migration.md](docs/fastapi-cloud-migration.md) for setup, environment variables, custom domain DNS cutover, and App Runner teardown.
 
