@@ -189,7 +189,8 @@ def extract_flight_timeseries(
                 f"{', '.join(sorted(_FLIGHT_METRIC_UNITS))}"
             )
         if metric == "thrust":
-            fn = getattr(rocketpy_flight.rocket.motor, "thrust", None)
+            motor = getattr(rocketpy_flight.rocket, "motor", None)
+            fn = getattr(motor, "thrust", None) if motor is not None else None
         else:
             fn = getattr(rocketpy_flight, metric, None)
         if fn is None:

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from fastapi import FastAPI
 from fastmcp.client import Client
+from fastmcp.exceptions import ToolError
 from httpx import ASGITransport, AsyncClient
 import pytest
 
@@ -372,3 +373,45 @@ async def test_combined_app_serves_rest_and_stateless_streamable_http_mcp():
                 )
                 assert resp.status_code == 200
                 assert "Infinity API" in resp.text
+
+
+@pytest.mark.asyncio
+async def test_mcp_handles_motorless_rockets_gracefully(monkeypatch):
+    hobby_no_motor = get_preset_payload("hobby_solid")
+    hobby_no_motor["rocket"]["motor"] = None
+
+    mock_flight_ctrl = MagicMock()
+    mock_flight_ctrl.post_flight = AsyncMock()
+    monkeypatch.setattr(
+        dependencies, "get_flight_controller", lambda: mock_flight_ctrl
+    )
+
+    mcp_server = build_mcp()
+    async with Client(mcp_server) as client:
+        validation = _unwrap_data(
+            await client.call_tool(
+                "validate_flight_design", {"flight": hobby_no_motor}
+            )
+        )
+        assert validation["valid"] is False
+        codes = [finding["code"] for finding in validation["findings"]]
+        assert "MOTOR_MISSING" in codes
+        assert "TWR_TOO_LOW" not in codes
+        assert validation["static_summary"] is not None
+
+        geom = _unwrap_data(
+            await client.call_tool(
+                "get_rocket_geometry_summary",
+                {"rocket": hobby_no_motor["rocket"]},
+            )
+        )
+        assert geom["total_length_m"] > 0.5
+        assert geom["bounds_x_m"][1] > geom["bounds_x_m"][0]
+
+        with pytest.raises(ToolError) as exc_info:
+            await client.call_tool(
+                "simulate_flight_inline",
+                {"flight": hobby_no_motor, "persist": True},
+            )
+        assert "motor" in str(exc_info.value).lower()
+        mock_flight_ctrl.post_flight.assert_not_awaited()

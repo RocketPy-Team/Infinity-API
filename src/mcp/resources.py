@@ -74,6 +74,21 @@ def _to_resource_error(exc: Exception) -> ResourceError:
     return ResourceError(str(exc))
 
 
+def _summarize_flight_sync(flight_model: FlightModel, flight_id: str) -> str:
+    flight_service = FlightService.from_flight_model(flight_model)
+    motor_kind = (
+        str(flight_model.rocket.motor.motor_kind)
+        if flight_model.rocket.motor is not None
+        else "EMPTY"
+    )
+    summary = summarize_flight(
+        flight_service.flight,
+        flight_id=flight_id,
+        motor_kind=motor_kind,
+    )
+    return summary.model_dump_json(indent=2)
+
+
 def register_resources(mcp: FastMCP) -> None:
     """Register static and templated MCP resources on the FastMCP server."""
 
@@ -141,15 +156,9 @@ def register_resources(mcp: FastMCP) -> None:
             flight_model = FlightModel.model_validate(
                 retrieved.flight.model_dump()
             )
-            flight_service = await asyncio.to_thread(
-                FlightService.from_flight_model, flight_model
+            return await asyncio.to_thread(
+                _summarize_flight_sync, flight_model, flight_id
             )
-            summary = summarize_flight(
-                flight_service.flight,
-                flight_id=flight_id,
-                motor_kind=str(flight_model.rocket.motor.motor_kind),
-            )
-            return summary.model_dump_json(indent=2)
         except Exception as exc:
             raise _to_resource_error(exc) from exc
 

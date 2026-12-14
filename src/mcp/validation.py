@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 from fastapi import HTTPException
+from rocketpy.motors.empty_motor import EmptyMotor
 
 from src.mcp.schemas import (
     DesignStaticSummary,
@@ -49,6 +50,9 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
 
     rocket = rocket_service.rocket
     motor = rocket.motor
+    motor_missing = flight_model.rocket.motor is None or isinstance(
+        motor, EmptyMotor
+    )
 
     liftoff_mass = float(rocket.total_mass(0))
     motor_dry_mass = float(getattr(motor, "dry_mass", 0.0))
@@ -87,7 +91,18 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
         center_of_pressure_m=cp,
     )
 
-    if avg_twr <= 1.0:
+    if motor_missing:
+        findings.append(
+            ValidationFinding(
+                severity="error",
+                code="MOTOR_MISSING",
+                message=(
+                    "Rocket has no motor attached. Attach a motor before "
+                    "simulating."
+                ),
+            )
+        )
+    elif avg_twr <= 1.0:
         findings.append(
             ValidationFinding(
                 severity="error",

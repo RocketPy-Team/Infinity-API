@@ -122,10 +122,15 @@ def _run_flight_sim_sync(
     max_points: int = 30,
 ) -> FlightSummaryResult:
     flight_service = FlightService.from_flight_model(flight_model)
+    motor_kind = (
+        str(flight_model.rocket.motor.motor_kind)
+        if flight_model.rocket.motor is not None
+        else "EMPTY"
+    )
     return summarize_flight(
         flight_service.flight,
         flight_id=flight_id,
-        motor_kind=str(flight_model.rocket.motor.motor_kind),
+        motor_kind=motor_kind,
         include_timeseries=include_timeseries,
         max_points=max_points,
     )
@@ -223,25 +228,27 @@ def register_tools(mcp: FastMCP) -> None:
         except ValidationError as exc:
             raise _to_tool_error(exc) from exc
 
-        persisted_id: Optional[str] = None
-        if persist:
-            ctrl = dependencies.get_flight_controller()
-            try:
-                created = await ctrl.post_flight(flight_model)
-                persisted_id = created.flight_id
-            except Exception as exc:
-                raise _to_tool_error(exc) from exc
-
         try:
-            return await asyncio.to_thread(
+            summary = await asyncio.to_thread(
                 _run_flight_sim_sync,
                 flight_model,
-                flight_id=persisted_id,
                 include_timeseries=include_timeseries,
                 max_points=max_points,
             )
         except Exception as exc:
             raise _to_tool_error(exc) from exc
+
+        if persist:
+            ctrl = dependencies.get_flight_controller()
+            try:
+                created = await ctrl.post_flight(flight_model)
+                return summary.model_copy(
+                    update={"flight_id": created.flight_id}
+                )
+            except Exception as exc:
+                raise _to_tool_error(exc) from exc
+
+        return summary
 
     @mcp.tool(annotations=_READ_ONLY)
     async def compare_flight_variants(
