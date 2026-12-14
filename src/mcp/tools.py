@@ -287,6 +287,15 @@ def register_tools(mcp: FastMCP) -> None:
                 summary = await asyncio.to_thread(
                     _run_flight_sim_sync, variant_model
                 )
+                delta_drift = (
+                    round(
+                        summary.drift_distance_m - baseline.drift_distance_m,
+                        3,
+                    )
+                    if summary.drift_distance_m is not None
+                    and baseline.drift_distance_m is not None
+                    else None
+                )
                 return VariantComparisonItem(
                     name=item.name,
                     summary=summary,
@@ -301,10 +310,7 @@ def register_tools(mcp: FastMCP) -> None:
                         - baseline.out_of_rail_velocity_ms,
                         3,
                     ),
-                    delta_drift_distance_m=round(
-                        summary.drift_distance_m - baseline.drift_distance_m,
-                        3,
-                    ),
+                    delta_drift_distance_m=delta_drift,
                 )
             except Exception as exc:
                 return VariantComparisonItem(

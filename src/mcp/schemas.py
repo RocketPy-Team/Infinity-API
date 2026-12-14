@@ -75,10 +75,10 @@ class FlightSummaryResult(BaseModel):
     min_stability_margin_cal: Optional[float] = None
     max_stability_margin_cal: Optional[float] = None
     t_final_s: float
-    impact_velocity_ms: float
-    impact_x_m: float
-    impact_y_m: float
-    drift_distance_m: float
+    impact_velocity_ms: Optional[float] = None
+    impact_x_m: Optional[float] = None
+    impact_y_m: Optional[float] = None
+    drift_distance_m: Optional[float] = None
     parachute_events: list[dict[str, Any]] = Field(default_factory=list)
     motor_summary: Optional[MotorSummaryResult] = None
     warnings: list[str] = Field(default_factory=list)

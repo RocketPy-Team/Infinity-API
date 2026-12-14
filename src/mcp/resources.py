@@ -34,8 +34,10 @@ All physical inputs and outputs use **SI units** unless noted:
 
 ## Coordinate Systems & Orientations
 - **Rocket**: `coordinate_system_orientation` is `'tail_to_nose'` (default) or
-  `'nose_to_tail'`. Static margin `(cp - cg) / diameter` is in calibers (`cal`),
-  recommended `>= 1.0 cal` off the rail (typically `1.5–3.5 cal`).
+  `'nose_to_tail'`. Static margin is in calibers (`cal`):
+  `(cg - cp) / diameter` for `'tail_to_nose'` and `(cp - cg) / diameter` for
+  `'nose_to_tail'` (positive = stable; recommended `>= 1.0 cal` off the rail,
+  typically `1.5–3.5 cal`).
 - **Motor**: `coordinate_system_orientation` is
   `'nozzle_to_combustion_chamber'` (default) or `'combustion_chamber_to_nozzle'`.
   `motor_kind` is one of `SOLID`, `LIQUID`, `HYBRID`, `GENERIC`.
@@ -87,6 +89,16 @@ def _summarize_flight_sync(flight_model: FlightModel, flight_id: str) -> str:
         motor_kind=motor_kind,
     )
     return summary.model_dump_json(indent=2)
+
+
+def _export_flight_kml_sync(flight_model: FlightModel) -> str:
+    flight_service = FlightService.from_flight_model(flight_model)
+    return flight_service.get_flight_kml().decode("utf-8")
+
+
+def _export_flight_rpy_sync(flight_model: FlightModel) -> str:
+    flight_service = FlightService.from_flight_model(flight_model)
+    return flight_service.get_flight_rpy().decode("utf-8")
 
 
 def register_resources(mcp: FastMCP) -> None:
@@ -171,8 +183,13 @@ def register_resources(mcp: FastMCP) -> None:
     async def flight_kml_resource(flight_id: str) -> str:
         ctrl = dependencies.get_flight_controller()
         try:
-            kml_bytes = await ctrl.get_flight_kml(flight_id)
-            return kml_bytes.decode("utf-8")
+            retrieved = await ctrl.get_flight_by_id(flight_id)
+            flight_model = FlightModel.model_validate(
+                retrieved.flight.model_dump()
+            )
+            return await asyncio.to_thread(
+                _export_flight_kml_sync, flight_model
+            )
         except Exception as exc:
             raise _to_resource_error(exc) from exc
 
@@ -199,7 +216,12 @@ def register_resources(mcp: FastMCP) -> None:
     async def flight_rpy_resource(flight_id: str) -> str:
         ctrl = dependencies.get_flight_controller()
         try:
-            rpy_bytes = await ctrl.get_rocketpy_flight_rpy(flight_id)
-            return rpy_bytes.decode("utf-8")
+            retrieved = await ctrl.get_flight_by_id(flight_id)
+            flight_model = FlightModel.model_validate(
+                retrieved.flight.model_dump()
+            )
+            return await asyncio.to_thread(
+                _export_flight_rpy_sync, flight_model
+            )
         except Exception as exc:
             raise _to_resource_error(exc) from exc

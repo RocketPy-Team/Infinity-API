@@ -124,6 +124,8 @@ async def test_mcp_resources_and_prompts():
         guide = await client.read_resource("rocketpy://guide/conventions")
         assert "SI units" in guide[0].text
         assert "tail_to_nose" in guide[0].text
+        assert "(cg - cp) / diameter" in guide[0].text
+        assert "(cp - cg) / diameter" in guide[0].text
 
         schema = await client.read_resource("rocketpy://schemas/flight")
         schema_json = json.loads(schema[0].text)
@@ -266,9 +268,6 @@ async def test_persisted_tools_and_resources_with_mock_controllers(
     mock_flight_ctrl.create_flight_from_references = AsyncMock(
         return_value=FlightCreated(flight_id="f-ref")
     )
-    mock_flight_ctrl.get_flight_kml = AsyncMock(
-        return_value=b"<kml><Document/></kml>"
-    )
     mock_flight_ctrl.get_flight_notebook = AsyncMock(
         return_value={"nbformat": 4, "cells": []}
     )
@@ -336,7 +335,10 @@ async def test_persisted_tools_and_resources_with_mock_controllers(
         assert deleted["deleted"] is True
 
         kml_res = await client.read_resource("rocketpy://flights/f-1/kml")
-        assert "<kml>" in kml_res[0].text
+        assert "<kml" in kml_res[0].text
+
+        rpy_res = await client.read_resource("rocketpy://flights/f-1/rpy")
+        assert "simulation" in json.loads(rpy_res[0].text)
 
         nb_res = await client.read_resource("rocketpy://flights/f-1/notebook")
         assert json.loads(nb_res[0].text)["nbformat"] == 4
@@ -415,3 +417,127 @@ async def test_mcp_handles_motorless_rockets_gracefully(monkeypatch):
             )
         assert "motor" in str(exc_info.value).lower()
         mock_flight_ctrl.post_flight.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mcp_validation_edge_cases_and_impact_nullability(monkeypatch):
+    from src.mcp import validation as mcp_validation
+    from src.services.rocket import RocketService
+
+    hobby = get_preset_payload("hobby_solid")
+    mcp_server = build_mcp()
+
+    async with Client(mcp_server) as client:
+        for bad_rail in (0.0, -1.5):
+            bad_flight = deepcopy(hobby)
+            bad_flight["rail_length"] = bad_rail
+            report = _unwrap_data(
+                await client.call_tool(
+                    "validate_flight_design", {"flight": bad_flight}
+                )
+            )
+            assert report["valid"] is False
+            assert any(
+                f["code"] == "RAIL_LENGTH_INVALID" and f["severity"] == "error"
+                for f in report["findings"]
+            )
+
+        short_rail = deepcopy(hobby)
+        short_rail["rail_length"] = 0.5
+        short_report = _unwrap_data(
+            await client.call_tool(
+                "validate_flight_design", {"flight": short_rail}
+            )
+        )
+        assert short_report["valid"] is True
+        assert any(
+            f["code"] == "RAIL_LENGTH_SHORT" and f["severity"] == "warning"
+            for f in short_report["findings"]
+        )
+
+        # Raw static margin below threshold (0.4999 rounds to 0.500) must error.
+        orig_from_rocket = RocketService.from_rocket_model
+
+        def _borderline_rocket_service(rocket_model):
+            svc = orig_from_rocket(rocket_model)
+            svc.rocket.static_margin = lambda _t=0: 0.4999
+            return svc
+
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                mcp_validation.RocketService,
+                "from_rocket_model",
+                _borderline_rocket_service,
+            )
+            borderline = _unwrap_data(
+                await client.call_tool(
+                    "validate_flight_design", {"flight": hobby}
+                )
+            )
+        assert borderline["valid"] is False
+        assert borderline["static_summary"]["initial_static_margin_cal"] == 0.5
+        assert any(
+            f["code"] == "STABILITY_MARGIN_LOW" and f["severity"] == "error"
+            for f in borderline["findings"]
+        )
+
+        # Time bounds must stay clamped within [0, t_final].
+        apogee_flight = deepcopy(hobby)
+        apogee_flight["terminate_on_apogee"] = True
+        apogee_sim = _unwrap_data(
+            await client.call_tool(
+                "simulate_flight_inline", {"flight": apogee_flight}
+            )
+        )
+        t_final = apogee_sim["t_final_s"]
+        assert apogee_sim["impact_velocity_ms"] is None
+        assert apogee_sim["impact_x_m"] is None
+        assert apogee_sim["impact_y_m"] is None
+        assert apogee_sim["drift_distance_m"] is None
+
+        clamped_hi = _unwrap_data(
+            await client.call_tool(
+                "get_flight_timeseries",
+                {
+                    "flight": apogee_flight,
+                    "metrics": ["altitude"],
+                    "t_start": 999.0,
+                },
+            )
+        )
+        hi_pts = clamped_hi["altitude"]["points"]
+        assert len(hi_pts) == 1
+        assert hi_pts[0][0] == pytest.approx(t_final, abs=1e-3)
+
+        clamped_lo = _unwrap_data(
+            await client.call_tool(
+                "get_flight_timeseries",
+                {
+                    "flight": apogee_flight,
+                    "metrics": ["altitude"],
+                    "t_end": -5.0,
+                },
+            )
+        )
+        lo_pts = clamped_lo["altitude"]["points"]
+        assert len(lo_pts) == 1
+        assert lo_pts[0][0] == pytest.approx(0.0, abs=1e-4)
+
+        # Comparison propagates missing drift when a simulation terminates early.
+        comp = _unwrap_data(
+            await client.call_tool(
+                "compare_flight_variants",
+                {
+                    "base_flight": hobby,
+                    "variants": [
+                        {
+                            "name": "apogee_stop",
+                            "overrides": {"terminate_on_apogee": True},
+                        }
+                    ],
+                },
+            )
+        )
+        assert comp["baseline"]["drift_distance_m"] is not None
+        assert comp["variants"][0]["summary"]["drift_distance_m"] is None
+        assert comp["variants"][0]["delta_drift_distance_m"] is None

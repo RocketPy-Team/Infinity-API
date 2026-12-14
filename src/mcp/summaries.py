@@ -176,8 +176,8 @@ def extract_flight_timeseries(
 ) -> dict[str, TimeseriesCurve]:
     """Sample requested flight curves evenly without dumping raw arrays."""
     t_final = _safe_float(getattr(rocketpy_flight, "t_final", 0.0), 0.0) or 0.0
-    start = 0.0 if t_start is None else max(0.0, float(t_start))
-    end = t_final if t_end is None else min(t_final, float(t_end))
+    start = 0.0 if t_start is None else min(t_final, max(0.0, float(t_start)))
+    end = t_final if t_end is None else min(t_final, max(0.0, float(t_end)))
     if end < start:
         start, end = end, start
 
@@ -203,6 +203,17 @@ def extract_flight_timeseries(
     return curves
 
 
+def _flight_has_impact(rocketpy_flight: Any) -> bool:
+    """Return True when the simulation reached ground impact."""
+    impact_state = getattr(rocketpy_flight, "impact_state", None)
+    if impact_state is not None:
+        try:
+            return len(impact_state) > 1
+        except TypeError:
+            pass
+    return hasattr(rocketpy_flight, "z_impact")
+
+
 def summarize_flight(
     rocketpy_flight: Any,
     *,
@@ -216,12 +227,26 @@ def summarize_flight(
         _safe_float(getattr(rocketpy_flight.env, "elevation", 0.0), 0.0) or 0.0
     )
     apogee = _safe_float(getattr(rocketpy_flight, "apogee", 0.0), 0.0) or 0.0
-    impact_x = (
-        _safe_float(getattr(rocketpy_flight, "x_impact", 0.0), 0.0) or 0.0
-    )
-    impact_y = (
-        _safe_float(getattr(rocketpy_flight, "y_impact", 0.0), 0.0) or 0.0
-    )
+
+    impact_velocity_ms: Optional[float] = None
+    impact_x_m: Optional[float] = None
+    impact_y_m: Optional[float] = None
+    drift_distance_m: Optional[float] = None
+    if _flight_has_impact(rocketpy_flight):
+        impact_x = (
+            _safe_float(getattr(rocketpy_flight, "x_impact", 0.0), 0.0) or 0.0
+        )
+        impact_y = (
+            _safe_float(getattr(rocketpy_flight, "y_impact", 0.0), 0.0) or 0.0
+        )
+        impact_vel = (
+            _safe_float(getattr(rocketpy_flight, "impact_velocity", 0.0), 0.0)
+            or 0.0
+        )
+        impact_velocity_ms = round(impact_vel, 3)
+        impact_x_m = round(impact_x, 3)
+        impact_y_m = round(impact_y, 3)
+        drift_distance_m = round(math.hypot(impact_x, impact_y), 3)
 
     warnings_list: list[str] = []
     out_of_rail_stab = _safe_float(
@@ -316,14 +341,10 @@ def summarize_flight(
             _safe_float(getattr(rocketpy_flight, "t_final", 0.0), 0.0) or 0.0,
             3,
         ),
-        impact_velocity_ms=round(
-            _safe_float(getattr(rocketpy_flight, "impact_velocity", 0.0), 0.0)
-            or 0.0,
-            3,
-        ),
-        impact_x_m=round(impact_x, 3),
-        impact_y_m=round(impact_y, 3),
-        drift_distance_m=round(math.hypot(impact_x, impact_y), 3),
+        impact_velocity_ms=impact_velocity_ms,
+        impact_x_m=impact_x_m,
+        impact_y_m=impact_y_m,
+        drift_distance_m=drift_distance_m,
         parachute_events=parachute_events,
         motor_summary=motor_summary,
         warnings=warnings_list,

@@ -63,12 +63,14 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
         avg_thrust / (liftoff_mass * _GRAVITY_MS2) if liftoff_mass > 0 else 0.0
     )
 
+    raw_static_margin = None
     static_margin = None
     com = None
     cp = None
     try:
         sm_val = float(rocket.static_margin(0))
         if math.isfinite(sm_val):
+            raw_static_margin = sm_val
             static_margin = round(sm_val, 3)
         com_val = float(rocket.center_of_mass(0))
         if math.isfinite(com_val):
@@ -129,8 +131,8 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
             )
         )
 
-    if static_margin is not None:
-        if static_margin < 0.5:
+    if raw_static_margin is not None:
+        if raw_static_margin < 0.5:
             findings.append(
                 ValidationFinding(
                     severity="error",
@@ -143,7 +145,7 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
                     threshold=0.5,
                 )
             )
-        elif static_margin < 1.0:
+        elif raw_static_margin < 1.0:
             findings.append(
                 ValidationFinding(
                     severity="warning",
@@ -156,7 +158,7 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
                     threshold=1.0,
                 )
             )
-        elif static_margin > 6.0:
+        elif raw_static_margin > 6.0:
             findings.append(
                 ValidationFinding(
                     severity="warning",
@@ -170,7 +172,20 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
                 )
             )
 
-    if flight_model.rail_length < 1.0:
+    if flight_model.rail_length <= 0:
+        findings.append(
+            ValidationFinding(
+                severity="error",
+                code="RAIL_LENGTH_INVALID",
+                message=(
+                    f"Launch rail length ({flight_model.rail_length:.2f} m) "
+                    "must be positive (> 0 m)."
+                ),
+                value=float(flight_model.rail_length),
+                threshold=0.0,
+            )
+        )
+    elif flight_model.rail_length < 1.0:
         findings.append(
             ValidationFinding(
                 severity="warning",
