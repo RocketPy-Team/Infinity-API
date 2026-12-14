@@ -25,9 +25,9 @@ class FlightModel(ApiBaseModel):
     # TODO: implement initial_solution
     # rocketpy.Flight types these as floats (the lince example uses
     # max_time=399.35159); `int` rejected it as "not a valid integer".
-    max_time: Optional[float] = None
+    max_time: Optional[float] = Field(default=None, allow_inf_nan=False)
     max_time_step: Optional[float] = None
-    min_time_step: Optional[float] = None
+    min_time_step: Optional[float] = Field(default=None, allow_inf_nan=False)
     rtol: Optional[float] = None
     atol: Optional[float] = None
     verbose: Optional[bool] = None
@@ -110,9 +110,9 @@ class FlightPartialModel(BaseModel):
     heading: float = 0.0
     # rocketpy.Flight types these as floats (the lince example uses
     # max_time=399.35159); `int` rejected it as "not a valid integer".
-    max_time: Optional[float] = None
+    max_time: Optional[float] = Field(default=None, allow_inf_nan=False)
     max_time_step: Optional[float] = None
-    min_time_step: Optional[float] = None
+    min_time_step: Optional[float] = Field(default=None, allow_inf_nan=False)
     rtol: Optional[float] = None
     atol: Optional[float] = None
     verbose: Optional[bool] = None

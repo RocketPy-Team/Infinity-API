@@ -99,3 +99,9 @@ class TestDragCurves:
             [[1.0, 0.6], [0.0, 0.4]], 'Drag Coefficient with Power Off'
         )
         assert func(0.5) == pytest.approx(0.5)
+
+    @pytest.mark.parametrize('field', ['power_off_drag', 'power_on_drag'])
+    def test_empty_drag_curve_raises_value_error(self, field):
+        model = _rocket_model(**{field: []})
+        with pytest.raises(ValueError):
+            RocketService.from_rocket_model(model)
