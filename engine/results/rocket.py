@@ -196,6 +196,11 @@ class RocketFigures(BaseModel):
     # when the length is not known.
     static_margin_at_ignition_percent_of_length: Optional[float]
     static_margin_at_burn_out_percent_of_length: Optional[float]
+    # What one calibre of any of the rocket's margins is as a share of its
+    # length, in percent: its diameter over its length, times 100, as
+    # RocketPy's prints and plots take it. None when the length is not
+    # known.
+    percent_of_length_per_caliber: Optional[float] = None
     # False when the rocket is not the same in every plane through its axis
     # (RocketPy's ``is_axisymmetric``): the center of pressure and the margins
     # above are then those of the pitch plane, and the yaw plane's static
@@ -459,11 +464,26 @@ def _built(stage, what: str, build: Callable):
         ) from error
 
 
+def percent_of_length_per_caliber(rocket) -> Optional[float]:
+    """What one calibre of a margin of ``rocket`` is as a share of its
+    length, in percent. A margin in calibres is a distance over the
+    diameter, so the same distance over RocketPy's ``length`` is the margin
+    times the diameter over that length: the factor RocketPy's own prints
+    and plots use. None when RocketPy gives the rocket no length (no nose
+    cone and none given), as RocketPy leaves the percentage out then."""
+    length = _value(lambda: rocket.length)
+    radius = _value(lambda: float(rocket.radius))
+    if not length or length <= 0 or not radius:
+        return None
+    return 2 * radius / length * 100
+
+
 def rocket_figures(rocket, motor) -> RocketFigures:
     start, out = float(motor.burn_start_time), float(motor.burn_out_time)
     lifts = _lifts(rocket, 0.0)
     radius = float(rocket.radius)
     length = _value(lambda: rocket.length)
+    per_caliber = percent_of_length_per_caliber(rocket)
 
     def margin(at: float, which: str = "static_margin") -> Optional[float]:
         if not lifts:
@@ -471,9 +491,9 @@ def rocket_figures(rocket, motor) -> RocketFigures:
         return _value(lambda: getattr(rocket, which).get_value(at))
 
     def percent(value: Optional[float]) -> Optional[float]:
-        if value is None or not length:
+        if value is None or per_caliber is None:
             return None
-        return value * 2 * radius / length * 100
+        return value * per_caliber
 
     at_ignition, at_burn_out = margin(start), margin(out)
     axisymmetric = bool(rocket.is_axisymmetric)
@@ -507,6 +527,7 @@ def rocket_figures(rocket, motor) -> RocketFigures:
         static_margin_at_burn_out=at_burn_out,
         static_margin_at_ignition_percent_of_length=percent(at_ignition),
         static_margin_at_burn_out_percent_of_length=percent(at_burn_out),
+        percent_of_length_per_caliber=per_caliber,
         axisymmetric=axisymmetric,
         static_margin_yaw_at_ignition=(
             None if axisymmetric else margin(start, "static_margin_yaw")

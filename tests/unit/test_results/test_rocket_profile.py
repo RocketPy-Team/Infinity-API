@@ -146,6 +146,16 @@ def test_the_calisto_figures_are_rocketpys(rocketpy_calisto):
     assert figures.static_margin_at_ignition_percent_of_length == (
         pytest.approx(rocket.static_margin(0) * 0.127 / 2.533 * 100)
     )
+    # One calibre as a share of the length: the diameter over the length.
+    assert figures.percent_of_length_per_caliber == pytest.approx(
+        0.127 / 2.533 * 100
+    )
+    assert figures.static_margin_at_burn_out_percent_of_length == (
+        pytest.approx(
+            figures.static_margin_at_burn_out
+            * figures.percent_of_length_per_caliber
+        )
+    )
     assert figures.axisymmetric is True
     assert figures.static_margin_yaw_at_ignition is None
     assert (figures.radius, figures.area) == (
@@ -270,6 +280,7 @@ def test_the_other_direction_of_the_axis_mirrors_the_positions():
         "static_margin_at_ignition",
         "static_margin_at_burn_out",
         "static_margin_at_ignition_percent_of_length",
+        "percent_of_length_per_caliber",
         "length",
         "total_mass_at_ignition",
         "thrust_to_weight_at_ignition",
@@ -335,9 +346,10 @@ def test_a_rocket_with_no_parts():
         figures.static_margin_at_ignition,
         figures.static_margin_at_burn_out,
         figures.static_margin_at_ignition_percent_of_length,
+        figures.percent_of_length_per_caliber,
         figures.length,
         figures.total_lift_coeff_der,
-    ) == (None, None, None, None, None, 0.0)
+    ) == (None, None, None, None, None, None, 0.0)
     assert profile.surfaces == []
     assert profile.curves.static_margin is None
     assert len(profile.curves.total_mass) == POINTS

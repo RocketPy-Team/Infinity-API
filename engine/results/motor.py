@@ -44,8 +44,9 @@ from engine.views.interface import ApiBaseView
 
 
 class MotorProfileRequest(SpecModel):
-    """A motor to show, its curves sampled at ``points`` times from burn
-    start to burn out."""
+    """A motor to show, its curves sampled at ``points`` times evenly
+    spaced from burn start to burn out, and at the times of the thrust
+    curve's own points."""
 
     motor: MotorSpec
     points: int = Field(200, ge=2, le=2000)
@@ -276,7 +277,8 @@ class MotorFigures(BaseModel):
 
 class MotorCurves(BaseModel):
     """Curves against ``time``: ``points`` times evenly spaced from burn
-    start to burn out, every list as long as ``time``. A whole curve is
+    start to burn out, and the times of the thrust curve's own points
+    between them, every list as long as ``time``. A whole curve is
     None when RocketPy cannot compute it for this motor. RocketPy's signs
     are kept: a mass flow rate out of the motor is negative."""
 
@@ -593,6 +595,39 @@ class ThrustCurveCatalogue(ApiBaseView):
 # ---- the profile, worked out ----
 
 
+def curve_times(motor, points: int) -> np.ndarray:
+    """The times a motor's curves are read at: ``points`` evenly spaced
+    from burn start to burn out, and with them the times of the thrust
+    curve's own points in between. A curve drawn through these samples then
+    passes through every point of the thrust curve, where evenly spaced
+    samples alone would cut its corners. An evenly spaced time a rounding
+    away from one of the curve's own (0.30000000000000004 beside 0.3) is
+    that time, and only the curve's own is kept."""
+    start = float(motor.burn_start_time)
+    out = float(motor.burn_out_time)
+    times = np.linspace(start, out, points)
+    try:
+        own = np.asarray(motor.thrust.x_array, dtype=float).ravel()
+    except Exception:  # noqa: BLE001 - a thrust that is not points
+        return times
+    # Far below any step between the times, far above a rounding.
+    close = 1e-9 * (out - start)
+    own = np.unique(
+        own[np.isfinite(own) & (own > start + close) & (own < out - close)]
+    )
+    if own.size == 0:
+        return times
+    inner = times[1:-1]
+    at = np.searchsorted(own, inner)
+    nearest = np.minimum(
+        np.abs(inner - own[np.maximum(at - 1, 0)]),
+        np.abs(inner - own[np.minimum(at, own.size - 1)]),
+    )
+    return np.unique(
+        np.concatenate([times[:1], inner[nearest > close], own, times[-1:]])
+    )
+
+
 def motor_profile(spec: MotorSpec, points: int = 200) -> MotorProfile:
     """The profile the page shows for ``spec``.
 
@@ -620,9 +655,7 @@ def motor_profile(spec: MotorSpec, points: int = 200) -> MotorProfile:
 
     with np.errstate(all="ignore"), warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        times = np.linspace(
-            float(motor.burn_start_time), float(motor.burn_out_time), points
-        )
+        times = curve_times(motor, points)
         drawing = motor_drawing(spec, motor)
         return MotorProfile(
             problems=motor_warnings(spec, motor),

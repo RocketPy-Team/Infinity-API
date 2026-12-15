@@ -2,12 +2,14 @@
 values worked out by hand."""
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from rocketpy import Function
 
 from engine.builders.motor import build_motor
-from engine.results.motor import impulse_class, motor_profile
+from engine.results.motor import curve_times, impulse_class, motor_profile
 from engine.specs.common import BuildError
 from tests.unit.test_builders.test_motor import (
     CAPPED,
@@ -42,6 +44,18 @@ CURVES = (
 
 # The trapezoids of the thrust points of HYBRID, LIQUID and GENERIC.
 IMPULSE = 0.2 * 1200 / 2 + 2.3 * (1200 + 900) / 2 + 0.5 * 900 / 2
+# The times HYBRID, LIQUID and GENERIC are read at: POINTS of them, every
+# 0.5 s over the 3 s burn, and 0.2 s, where their thrust curve peaks. The
+# curve's other point between burn start and burn out, 2.5 s, is one of the
+# evenly spaced.
+TIMES = [0.0, 0.2, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
+# SOLID's thrust curve has no point between burn start and burn out.
+TIMES_BY_KIND = {
+    "SOLID": np.linspace(0.0, 3.9, POINTS).tolist(),
+    "HYBRID": TIMES,
+    "LIQUID": TIMES,
+    "GENERIC": TIMES,
+}
 
 
 def _profile(data: dict, points: int = POINTS, **changes):
@@ -76,18 +90,19 @@ def test_the_impulse_class(impulse, letter):
 def test_every_curve_is_on_one_time_grid(data):
     profile = _profile(data)
     curves = profile.curves
-    assert len(curves.time) == POINTS
+    times = TIMES_BY_KIND[data["motor_kind"]]
+    assert curves.time == times
     assert curves.time[0] == profile.figures.burn_start_time
     assert curves.time[-1] == profile.figures.burn_out_time
     for name in CURVES:
         values = getattr(curves, name)
-        assert len(values) == POINTS, name
+        assert len(values) == len(times), name
         assert all(v is not None for v in values), name
     if profile.grains is not None:
         for name in ("grain_inner_radius", "grain_height", "burn_area"):
-            assert len(getattr(profile.grains, name)) == POINTS
+            assert len(getattr(profile.grains, name)) == len(times)
     for tank in profile.tanks:
-        assert len(tank.liquid_height) == len(tank.fluid_mass) == POINTS
+        assert len(tank.liquid_height) == len(tank.fluid_mass) == len(times)
 
 
 @pytest.mark.parametrize(
@@ -227,7 +242,8 @@ def test_a_hybrid_motor():
 
     assert profile.grains.grain_inner_radius[0] == pytest.approx(0.015)
     # Burns only radially: the grain keeps its height.
-    assert profile.grains.grain_height == pytest.approx([0.3] * POINTS)
+    assert profile.curves.time == TIMES
+    assert profile.grains.grain_height == pytest.approx([0.3] * len(TIMES))
 
     (tank,) = profile.tanks
     assert tank.name == "Oxidizer tank"
@@ -261,8 +277,9 @@ def test_a_liquid_motor():
     assert figures.initial_total_mass == pytest.approx(2.701)
     assert profile.grains is None
     curves = profile.curves
+    assert curves.time == TIMES
     # 0.4 kg/s of liquid out of the tank over the 3 s burn.
-    assert curves.mass_flow_rate == pytest.approx([-0.4] * POINTS)
+    assert curves.mass_flow_rate == pytest.approx([-0.4] * len(TIMES))
     assert curves.propellant_mass[-1] == pytest.approx(1.501 - 1.2)
 
     (tank,) = profile.tanks
@@ -284,8 +301,9 @@ def test_a_generic_motor():
     assert figures.average_exhaust_velocity == pytest.approx(IMPULSE / 2.5)
     assert figures.initial_total_mass == pytest.approx(3.7)
     assert profile.grains is None and profile.tanks == []
+    assert profile.curves.time == TIMES
     assert profile.curves.center_of_propellant_mass == pytest.approx(
-        [0.3] * POINTS
+        [0.3] * len(TIMES)
     )
     drawing = profile.drawing
     assert drawing.chamber.model_dump() == {
@@ -303,7 +321,10 @@ def test_a_generic_motor():
 
 
 def test_a_burn_time_with_a_start():
+    """The thrust curve's points at 0.2 s and 2.5 s are burn start and burn
+    out: they add no time."""
     profile = _profile(GENERIC, burn_time=[0.2, 2.5], points=3)
+    assert profile.curves.time == np.linspace(0.2, 2.5, 3).tolist()
     assert profile.curves.time == pytest.approx([0.2, 1.35, 2.5])
     assert profile.figures.total_impulse == pytest.approx(2415.0)
 
@@ -418,9 +439,119 @@ def test_rocketpys_own_failure_is_a_problem(monkeypatch):
     )
 
 
-def test_the_points_are_evenly_spaced():
+# ---- the times the curves are read at ----
+
+
+@pytest.mark.parametrize("points", [2, 3, 7, 9, 16, 31, 200, 2000])
+def test_the_times_are_evenly_spaced_with_the_thrust_curves_own(points):
+    """GENERIC's thrust curve has points at 0.2 s and 2.5 s between burn
+    start and burn out."""
+    profile = _profile(GENERIC, points=points)
+    time = profile.curves.time
+    evenly = np.linspace(0.0, 3.0, points).tolist()
+    assert time[0] == profile.figures.burn_start_time == 0.0
+    assert time[-1] == profile.figures.burn_out_time == 3.0
+    assert all(t in time for t in evenly)
+    assert time.count(0.2) == time.count(2.5) == 1
+    assert all(later > t for t, later in zip(time, time[1:]))
+    assert time == sorted(set(evenly) | {0.2, 2.5})
+    for name in CURVES:
+        assert len(getattr(profile.curves, name)) == len(time), name
+
+
+def test_the_times_of_a_solid_motor_are_evenly_spaced():
+    """SOLID's thrust curve has points at burn start and burn out only."""
     profile = _profile(SOLID, points=2000)
+    assert profile.curves.time == np.linspace(0.0, 3.9, 2000).tolist()
     assert np.diff(profile.curves.time) == pytest.approx([3.9 / 1999] * 1999)
+
+
+@pytest.mark.parametrize(
+    "data", [HYBRID, LIQUID, GENERIC], ids=lambda d: d["motor_kind"]
+)
+def test_the_thrust_passes_through_its_curves_own_points(data):
+    """Nine times 0.375 s apart miss the peak at 0.2 s: there the thrust
+    is the curve's own 1200 N, which no evenly spaced time reaches."""
+    profile = _profile(data, points=9)
+    curves = profile.curves
+    for t, thrust in data["thrust_source"]:
+        assert curves.thrust[curves.time.index(t)] == pytest.approx(thrust)
+    assert max(curves.thrust) == pytest.approx(1200.0)
+    motor = build_motor(_spec(data))
+    evenly = np.linspace(0.0, 3.0, 9)
+    assert max(motor.thrust(t) for t in evenly) < 1180.0
+
+
+def test_a_thrust_point_a_rounding_from_an_evenly_spaced_time_is_there_once():
+    """The fourth of 31 times over 3 s is 0.30000000000000004 by rounding:
+    the thrust curve's own 0.3 s is kept in its place, exact."""
+    thrust = [[0.0, 0.0], [0.3, 1000.0], [2.5, 900.0], [3.0, 0.0]]
+    profile = _profile(GENERIC, points=31, thrust_source=thrust)
+    evenly = np.linspace(0.0, 3.0, 31).tolist()
+    assert evenly[3] == 0.30000000000000004
+    assert profile.curves.time == evenly[:3] + [0.3] + evenly[4:]
+    assert profile.curves.thrust[3] == pytest.approx(1000.0)
+
+
+def test_a_burn_shorter_than_the_thrust_curve_drops_its_points_outside():
+    """RocketPy keeps the thrust curve's points between 0.5 s and 2 s only,
+    and there are none: 0.2 s and 2.5 s are outside the burn."""
+    profile = _profile(GENERIC, burn_time=[0.5, 2.0], points=4)
+    assert profile.curves.time == [0.5, 1.0, 1.5, 2.0]
+
+
+def test_a_burn_past_the_thrust_curve_has_the_curves_end_among_its_times():
+    """The thrust curve ends at 3.9 s, inside the burn from 0.5 s to 10 s:
+    its last point is among the times, where the thrust then falls to
+    zero."""
+    profile = _profile(SOLID, burn_time=[0.5, 10.0], points=3)
+    assert profile.curves.time == [0.5, 3.9, 5.25, 10.0]
+    assert profile.curves.thrust == pytest.approx([2200.0, 2200.0, 0.0, 0.0])
+
+
+def _held_as_points(times, start=0.0, out=3.0):
+    """A motor whose thrust is held as points at ``times``."""
+    thrust = Function([[t, 1000.0] for t in times])
+    return SimpleNamespace(
+        burn_start_time=start, burn_out_time=out, thrust=thrust
+    )
+
+
+def test_the_times_of_a_thrust_held_as_points():
+    times = curve_times(_held_as_points([0.0, 0.7, 2.25, 3.0]), 3)
+    assert times.tolist() == [0.0, 0.7, 1.5, 2.25, 3.0]
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        [0.0, 3.0],
+        [-1.0, 0.0, 3.0, 4.0],
+        [-1.0, -0.5, 3.5, 4.0],
+    ],
+    ids=["at burn start and out", "and outside", "outside only"],
+)
+def test_a_thrust_point_at_or_outside_the_burn_adds_nothing(own):
+    times = curve_times(_held_as_points(own), 4)
+    assert times.tolist() == [0.0, 1.0, 2.0, 3.0]
+    times = curve_times(_held_as_points(sorted(own + [0.7])), 4)
+    assert times.tolist() == [0.0, 0.7, 1.0, 2.0, 3.0]
+
+
+def test_a_thrust_point_on_an_evenly_spaced_time_is_there_once():
+    times = curve_times(_held_as_points([0.0, 1.0, 2.0, 2.5, 3.0]), 4)
+    assert times.tolist() == [0.0, 1.0, 2.0, 2.5, 3.0]
+
+
+def test_a_thrust_not_held_as_points_is_read_at_evenly_spaced_times():
+    """No motor the spec builds is one: RocketPy holds a thrust given as a
+    function as its values at 50 times over the burn."""
+    motor = SimpleNamespace(
+        burn_start_time=0.0,
+        burn_out_time=3.0,
+        thrust=Function(lambda t: 1000.0),
+    )
+    assert curve_times(motor, 4).tolist() == [0.0, 1.0, 2.0, 3.0]
 
 
 # ---- tanks of every shape and table ----
@@ -447,7 +578,8 @@ def test_a_sphere():
     volume = 4 / 3 * math.pi * r**3
     assert tank.volume == pytest.approx(volume, rel=1e-5)
     assert (tank.bottom, tank.top) == (-r, r)
-    assert tank.liquid_height == pytest.approx([0.0] * POINTS, abs=1e-12)
+    assert profile.curves.time == TIMES
+    assert tank.liquid_height == pytest.approx([0.0] * len(TIMES), abs=1e-12)
     assert tank.liquid_volume[0] == pytest.approx(volume / 2, rel=1e-4)
     assert tank.gas_volume[0] == pytest.approx(volume / 2, rel=1e-4)
     assert tank.liquid_mass[0] == pytest.approx(1000 * volume / 2, rel=1e-4)
@@ -541,12 +673,15 @@ def test_a_density_table_against_time():
         points=3,
     )
     assert profile.problems == []
+    # Three times 1.5 s apart, and the thrust curve's own 0.2 s and 2.5 s.
+    times = [0.0, 0.2, 1.5, 2.5, 3.0]
+    assert profile.curves.time == times
     (tank,) = profile.tanks
-    expected = [_grid_density(t, 5e6) for t in (280.0, 290.0, 300.0)]
+    expected = [_grid_density(280.0 + 20.0 * t / 3, 5e6) for t in times]
     assert tank.liquid_density == pytest.approx(expected)
-    assert tank.gas_density == pytest.approx([1.2] * 3)
+    assert tank.gas_density == pytest.approx([1.2] * len(times))
     assert tank.liquid_volume == pytest.approx([1.5 / d for d in expected])
-    assert tank.gas_volume == pytest.approx([0.001 / 1.2] * 3)
+    assert tank.gas_volume == pytest.approx([0.001 / 1.2] * len(times))
 
 
 def test_a_density_table_without_the_tanks_state_is_a_warning():
@@ -630,11 +765,11 @@ def test_a_table_of_time_off_the_flux_time_is_a_warning(
 
 
 def test_a_table_held_outside_its_times():
-    (tank,) = _tank_profile(
-        CYLINDER, liquid_mass=[[1.0, 1.5], [2.0, 0.5]]
-    ).tanks
+    profile = _tank_profile(CYLINDER, liquid_mass=[[1.0, 1.5], [2.0, 0.5]])
+    assert profile.curves.time == TIMES
+    (tank,) = profile.tanks
     assert tank.liquid_mass == pytest.approx(
-        [1.5, 1.5, 1.5, 1.0, 0.5, 0.5, 0.5]
+        [1.5, 1.5, 1.5, 1.5, 1.0, 0.5, 0.5, 0.5]
     )
 
 
@@ -651,11 +786,14 @@ def test_a_flow_is_zero_outside_its_table():
 def test_a_level_table_through_the_profile():
     level = [[0.0, 0.2], [3.0, -0.25]]
     profile = _tank_profile(_level(CYLINDER, level), points=3)
+    # Three times 1.5 s apart, and the thrust curve's own 0.2 s and 2.5 s.
+    assert profile.curves.time == [0.0, 0.2, 1.5, 2.5, 3.0]
+    heights = [0.2, 0.17, -0.025, -0.175, -0.25]
     (tank,) = profile.tanks
-    assert tank.liquid_height == pytest.approx([0.2, -0.025, -0.25])
+    assert tank.liquid_height == pytest.approx(heights)
     area = math.pi * 0.05**2
     assert tank.liquid_mass == pytest.approx(
-        [1000 * area * (h + 0.3) for h in (0.2, -0.025, -0.25)]
+        [1000 * area * (h + 0.3) for h in heights]
     )
     (drawn,) = profile.drawing.tanks
     assert drawn.liquid_level_at_ignition == pytest.approx(1.2)
@@ -747,6 +885,15 @@ def test_the_profile_of_a_thrust_expression(data):
         )
     )
     curves = profile.curves
+    # RocketPy holds the expression as its values at 50 times evenly spaced
+    # over the burn. The 48 between burn start and burn out are among the
+    # times, and none is one of the POINTS times 0.5 s apart (3 k / 49 s is
+    # never a whole number of half seconds).
+    held = np.linspace(0.0, 3.0, 50).tolist()
+    assert motor.thrust.x_array.tolist() == held
+    evenly = np.linspace(0.0, 3.0, POINTS).tolist()
+    assert curves.time == sorted(evenly + held[1:-1])
+    assert len(curves.time) == POINTS + 48
     assert curves.thrust == pytest.approx(
         [motor.thrust(t) for t in curves.time]
     )
@@ -755,7 +902,7 @@ def test_the_profile_of_a_thrust_expression(data):
     )
     for name in CURVES:
         values = getattr(curves, name)
-        assert len(values) == POINTS, name
+        assert len(values) == len(curves.time), name
         assert all(v is not None for v in values), name
     assert (profile.grains is not None) == (
         data["motor_kind"] in ("SOLID", "HYBRID")
@@ -835,6 +982,9 @@ def test_a_tanks_inputs_are_among_its_curves(kind):
     built = build_motor(spec).positioned_tanks[0]["tank"]
     (tank,) = profile.tanks
     times = profile.curves.time
+    # The thrust curve's own 0.2 s and 2.5 s are among the 31 times 0.1 s
+    # apart.
+    assert times == np.linspace(0.0, 3.0, 31).tolist()
     names = INPUTS + (FLOWS if kind == "MASS_FLOW" else ())
     for name in names:
         values = getattr(tank, name)
@@ -876,18 +1026,20 @@ def test_a_tanks_flows_are_as_given(given, expected):
         "liquid_mass_flow_rate_in": given,
         "liquid_mass_flow_rate_out": given,
     }
-    (curves,) = _tank_profile(tank).tanks
-    times = np.linspace(0.0, 3.0, POINTS)
+    profile = _tank_profile(tank)
+    (curves,) = profile.tanks
+    times = profile.curves.time
+    assert times == TIMES
     flow = [expected(t) for t in times]
     # As given, a flow out a positive number as a flow in is.
     assert curves.liquid_mass_flow_rate_in == pytest.approx(flow)
     assert curves.liquid_mass_flow_rate_out == pytest.approx(flow)
     assert min(curves.liquid_mass_flow_rate_out) > 0
-    assert curves.gas_mass_flow_rate_in == [0.0] * POINTS
-    assert curves.gas_mass_flow_rate_out == [0.0] * POINTS
+    assert curves.gas_mass_flow_rate_in == [0.0] * len(TIMES)
+    assert curves.gas_mass_flow_rate_out == [0.0] * len(TIMES)
     # As much liquid comes in as goes out.
-    assert curves.net_mass_flow_rate == pytest.approx([0.0] * POINTS)
-    assert curves.fluid_mass == pytest.approx([1.501] * POINTS)
+    assert curves.net_mass_flow_rate == pytest.approx([0.0] * len(TIMES))
+    assert curves.fluid_mass == pytest.approx([1.501] * len(TIMES))
 
 
 @pytest.mark.parametrize(
@@ -908,10 +1060,12 @@ def test_a_tanks_flows_are_as_given(given, expected):
     ids=["number", "table", "formula"],
 )
 def test_a_tanks_state_is_as_given(temperature, pressure, expected):
-    (tank,) = _tank_profile(
+    profile = _tank_profile(
         MASS_FLOW_TANK, temperature=temperature, pressure=pressure
-    ).tanks
-    times = np.linspace(0.0, 3.0, POINTS)
+    )
+    (tank,) = profile.tanks
+    times = profile.curves.time
+    assert times == TIMES
     at_temperature, at_pressure = expected
     assert tank.temperature == pytest.approx(
         [at_temperature(t) for t in times]
@@ -934,19 +1088,21 @@ def test_a_tank_outside_its_flux_time():
     }
     profile = _profile(LIQUID, 6, burn_time=[0.0, 5.0], tanks=[tank])
     (curves,) = profile.tanks
-    assert profile.curves.time == pytest.approx([0, 1, 2, 3, 4, 5])
+    # Six times 1 s apart, and the thrust curve's own 0.2 s and 2.5 s; its
+    # last point, 3 s, is one of the evenly spaced.
+    assert profile.curves.time == [0.0, 0.2, 1.0, 2.0, 2.5, 3.0, 4.0, 5.0]
     assert curves.net_mass_flow_rate == pytest.approx(
-        [0.0, -0.2, -0.4, 0.0, 0.0, 0.0]
+        [0.0, 0.0, -0.2, -0.4, 0.0, 0.0, 0.0, 0.0]
     )
     assert curves.fluid_mass == pytest.approx(
-        [1.501, 1.501, 1.201, 1.201, 1.201, 1.201], abs=1e-4
+        [1.501, 1.501, 1.501, 1.201, 1.201, 1.201, 1.201, 1.201], abs=1e-4
     )
     assert curves.liquid_mass_flow_rate_out == pytest.approx(
-        [0.2, 0.2, 0.4, 0.4, 0.4, 0.4]
+        [0.2, 0.2, 0.2, 0.4, 0.4, 0.4, 0.4, 0.4]
     )
     assert curves.temperature == pytest.approx(
-        [280.0, 280.0, 300.0, 300.0, 300.0, 300.0]
+        [280.0, 280.0, 280.0, 300.0, 300.0, 300.0, 300.0, 300.0]
     )
-    assert curves.center_of_mass[3:] == pytest.approx(
-        [curves.center_of_mass[2]] * 3
+    assert curves.center_of_mass[4:] == pytest.approx(
+        [curves.center_of_mass[3]] * 4
     )

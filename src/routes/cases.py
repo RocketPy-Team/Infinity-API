@@ -5,6 +5,7 @@ sent side by side (``engine.specs``). These routes stand beside the older
 ``/simulations`` ones, which take the nested ``FlightModel``:
 
     POST   /cases/check                        build without solving
+    POST   /cases/python                       the case as RocketPy code
     POST   /cases/simulations                  submit -> job id
     GET    /cases/simulations/{job_id}/result  the solved case
 
@@ -29,6 +30,7 @@ from engine.builders.code import code_allowed
 from engine.jobs import JobStatus, JobSubmitted, spec_hash
 from engine.jobs.runner import run_flight_case
 from engine.results.case import CaseCheck, CodeName, FlightCaseResult
+from engine.script import CasePython, CasePythonRequest, case_python
 from engine.specs.case import (
     FlightCase,
     case_has_code,
@@ -186,6 +188,22 @@ async def check_case(case: FlightCase) -> CaseCheck:
                 for event in case.flight.events
             ],
         )
+
+
+@router.post("/python")
+async def write_case_python(request: CasePythonRequest) -> CasePython:
+    """
+    Write a flight case as RocketPy code, one cell per stage.
+
+    Each stage is the spec its field of a flight case takes, or null for a
+    stage not finished, and is validated and written on its own. The cells
+    are always, in order: the imports, the environment, the motor, the
+    rocket and the flight; a stage absent has no code, and one that does
+    not validate, or cannot be written, has its problems instead. Nothing
+    is built or run, so a case that carries Python is written here too.
+    """
+    with tracer.start_as_current_span("write_case_python"):
+        return case_python(request)
 
 
 @router.post("/simulations", status_code=202, response_model=JobSubmitted)

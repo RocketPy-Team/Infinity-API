@@ -229,6 +229,16 @@ def test_maxima_keys_are_unique(summary):
     assert len(keys) == len(set(keys)) == 12
 
 
+def test_stability_gives_a_caliber_as_a_share_of_the_length(summary, flight):
+    # The factor of RocketPy's own prints and plots: the diameter over the
+    # rocket's length, in percent.
+    rocket = flight.rocket
+    assert rocket.length
+    assert summary.stability.percent_of_length_per_caliber == pytest.approx(
+        2 * rocket.radius / rocket.length * 100
+    )
+
+
 def test_stability_says_whether_the_rocket_is_axisymmetric(summary, flight):
     assert summary.stability.axisymmetric is flight.rocket.is_axisymmetric
 

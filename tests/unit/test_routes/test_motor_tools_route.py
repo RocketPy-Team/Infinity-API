@@ -54,6 +54,11 @@ def _post_profile(motor, **body):
 
 # ---- profile ----
 
+# How many times each kind is read at with 9 points: SOLID's thrust curve
+# has no point between burn start and burn out; the others' has two, 0.2 s
+# and 2.5 s, between the 9 times 0.375 s apart.
+TIMES_OF_NINE = {"SOLID": 9, "HYBRID": 11, "LIQUID": 11, "GENERIC": 11}
+
 
 @pytest.mark.parametrize(
     "data", [SOLID, HYBRID, LIQUID, GENERIC], ids=lambda d: d["motor_kind"]
@@ -64,8 +69,9 @@ def test_the_profile_of_each_kind(data):
     body = resp.json()
     assert body["problems"] == []
     assert body["motor_kind"] == data["motor_kind"]
-    assert len(body["curves"]["time"]) == 9
-    assert len(body["curves"]["thrust"]) == 9
+    times = TIMES_OF_NINE[data["motor_kind"]]
+    assert len(body["curves"]["time"]) == times
+    assert len(body["curves"]["thrust"]) == times
     has_grains = data["motor_kind"] in ("SOLID", "HYBRID")
     assert (body["grains"] is not None) == has_grains
     has_tanks = data["motor_kind"] in ("LIQUID", "HYBRID")
@@ -77,6 +83,7 @@ def test_the_profile_of_each_kind(data):
 
 
 def test_the_profile_has_two_hundred_points_unless_asked():
+    # SOLID's thrust curve adds no time between burn start and burn out.
     body = _post_profile(SOLID).json()
     assert len(body["curves"]["time"]) == 200
     assert body["figures"]["impulse_class"] == "M"
@@ -181,7 +188,10 @@ def test_the_profile_of_a_thrust_expression(data):
     assert resp.status_code == 200
     body = resp.json()
     assert body["problems"] == []
-    assert len(body["curves"]["thrust"]) == 9
+    # 9 times 0.375 s apart, and the 48 between burn start and burn out of
+    # the 50 evenly spaced times RocketPy holds the expression at.
+    assert len(body["curves"]["time"]) == 9 + 48
+    assert len(body["curves"]["thrust"]) == 9 + 48
     assert body["curves"]["thrust"][0] == pytest.approx(2000.0)
     assert body["figures"]["burn_out_time"] == 3.0
     assert body["figures"]["impulse_class"] == "L"
@@ -400,7 +410,9 @@ def test_rows_read_from_a_file_are_flown():
     # Linear on the file's grid, at 290 K and 3e6 Pa.
     p = (3e6 - 1e5) / (6e6 - 1e5)
     density = (1100 + 6 * p) + ((860 + 6 * p) - (1100 + 6 * p)) / 2
-    assert curves["liquid_density"] == pytest.approx([density] * 3)
+    # Three times 1.5 s apart, and the thrust curve's own 0.2 s and 2.5 s.
+    assert resp.json()["curves"]["time"] == [0.0, 0.2, 1.5, 2.5, 3.0]
+    assert curves["liquid_density"] == pytest.approx([density] * 5)
 
 
 # ---- tanks ----
@@ -421,9 +433,12 @@ def test_the_profile_of_a_tank_of_every_shape_and_table():
     (curves,) = body["tanks"]
     assert curves["bottom"] == -0.1 and curves["top"] == 0.1
     assert curves["volume"] == pytest.approx(4 / 3 * 3.141592653589793e-3)
-    assert curves["liquid_mass"] == pytest.approx([2.0, 1.75, 1.5, 1.25, 1.0])
+    # Five times 0.75 s apart, and the thrust curve's own 0.2 s and 2.5 s.
+    times = [0.0, 0.2, 0.75, 1.5, 2.25, 2.5, 3.0]
+    assert body["curves"]["time"] == times
+    assert curves["liquid_mass"] == pytest.approx([2.0 - t / 3 for t in times])
     for name in ("gas_volume", "liquid_density", "gas_density"):
-        assert len(curves[name]) == 5
+        assert len(curves[name]) == len(times)
 
 
 @pytest.mark.parametrize(

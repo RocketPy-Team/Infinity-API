@@ -139,6 +139,16 @@ class OscillationSummary(BaseModel):
 class StabilitySummary(BaseModel):
     pitch: MarginSummary = Field(default_factory=MarginSummary)
     yaw: MarginSummary = Field(default_factory=MarginSummary)
+    percent_of_length_per_caliber: Optional[float] = Field(
+        default=None,
+        description=(
+            "What one caliber of a margin is as a percentage of the rocket's "
+            "length: its diameter over RocketPy's ``Rocket.length``, times "
+            "100, the factor of RocketPy's own prints and plots. It holds "
+            "for every margin of the flight, the curves too. None when the "
+            "rocket has no length."
+        ),
+    )
     axisymmetric: Optional[bool] = Field(
         default=None,
         description=(
@@ -623,10 +633,15 @@ def _axisymmetric(flight) -> Optional[bool]:
 
 
 def _stability(flight) -> StabilitySummary:
+    from engine.results.rocket import percent_of_length_per_caliber
+
     rail_time = float(flight.out_of_rail_time) if _left_rail(flight) else None
     return StabilitySummary(
         pitch=_margins(flight, "pitch"),
         yaw=_margins(flight, "yaw"),
+        percent_of_length_per_caliber=_read(
+            lambda: percent_of_length_per_caliber(flight.rocket)
+        ),
         axisymmetric=_axisymmetric(flight),
         pitch_oscillation_at_rail_departure=_oscillation(flight, rail_time),
         pitch_oscillation_at_max_dynamic_pressure=_oscillation(

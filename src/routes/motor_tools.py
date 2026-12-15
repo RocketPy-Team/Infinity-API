@@ -67,8 +67,9 @@ tracer = trace.get_tracer(__name__)
 def get_motor_profile(request: MotorProfileRequest) -> MotorProfile:
     """
     The motor's figures, its curves against time from burn start to burn
-    out (``points`` times), its grains and tanks, and a to-scale cut of it
-    at ignition.
+    out (``points`` times evenly spaced, and the times of the thrust
+    curve's own points between them), its grains and tanks, and a to-scale
+    cut of it at ignition.
 
     Built as a flight builds it: a motor that cannot be built is refused
     with 422 and its problems. Its ``problems`` are warnings, each on its
