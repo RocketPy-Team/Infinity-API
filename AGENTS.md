@@ -1,7 +1,7 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-Source code lives in `src/`, with FastAPI entrypoints in `src/api.py` and domain layers grouped by concern (`controllers/`, `services/`, `repositories/`, `models/`, `routes/`, `views/`). Shared settings and helpers sit in `src/settings/` and `src/utils.py`. Tests mirror this layout under `tests/unit/` and `tests/integration/` for focused and end-to-end coverage. Deployment assets stay at the root (`Dockerfile`, `compose.yaml`, `Makefile`), while dependencies are managed via `pyproject.toml` and `uv.lock` (`.venv/`).
+Source code lives in `src/`, with FastAPI entrypoints in `src/api.py` and domain layers grouped by concern (`controllers/`, `services/`, `repositories/`, `models/`, `routes/`, `views/`, and the agent-first FastMCP package in `src/mcp/`). Shared settings and helpers sit in `src/settings/`, `src/telemetry.py`, and `src/utils.py`. Tests mirror this layout under `tests/unit/` and `tests/integration/` for focused and end-to-end coverage. Deployment assets stay at the root (`Dockerfile`, `compose.yaml`, `Makefile`), while dependencies are managed via `pyproject.toml` and `uv.lock` (`.venv/`).
 
 ## Build, Test, and Development Commands
 - `uv sync` prepares runtime and development dependencies in `.venv/` (use `uv sync --no-dev` for runtime only).

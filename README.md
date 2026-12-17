@@ -42,8 +42,10 @@ $ touch .env && echo MONGODB_CONNECTION_STRING="$ConnectionString" > .env
 - Continuous deployment runs via `.github/workflows/deploy.yml` using `uv run fastapi deploy`, strictly gated to published non-prerelease GitHub Releases.
 
 ## MCP Server
-- The MCP bridge is mounted directly on the FastAPI app and is available at `/mcp` alongside the REST API.
-- No extra process is required: `uvicorn src:app` serves both the REST routes and the MCP transport.
+- Infinity-API ships an agent-first **FastMCP** server (`src/mcp/`) mounted directly on the FastAPI app with stateless Streamable HTTP (`stateless_http=True`) at both `/mcp` and `/mcp/`.
+- **Curated Tools**: `list_presets`, `get_preset`, `validate_flight_design`, `simulate_flight_inline`, `compare_flight_variants`, `simulate_motor_inline`, `get_entity`, `save_entity`, `delete_entity`, `create_flight_from_references`, `simulate_saved_flight`, `get_flight_timeseries`, and `get_rocket_geometry_summary` (with MCP `ToolAnnotations`, SI-unit summaries, and downsampled curves; raw `.dill` binary and multipart upload routes are intentionally excluded).
+- **Resources & Templates**: `rocketpy://guide/conventions`, `rocketpy://schemas/{entity_type}`, `rocketpy://presets`, `rocketpy://presets/{preset_name}`, and `rocketpy://flights/{flight_id}/{summary,kml,notebook,rpy}`.
+- **Prompts**: `design_rocket_mission`, `analyze_flight_safety`, and `optimize_parameter_sweep`.
 
 ## Project structure
 ```
