@@ -1,8 +1,10 @@
 """Tests for FastAPI Cloud readiness, logging, telemetry, and lifespan."""
 
+import importlib
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -171,3 +173,17 @@ def test_deploy_workflow_is_release_gated():
         assert (
             checkout["with"]["ref"] == "${{ github.event.release.tag_name }}"
         )
+
+
+def test_runtime_dependencies_include_fastapi_cli():
+    repo_root = Path(__file__).resolve().parents[2]
+    pyproject = tomllib.loads(
+        (repo_root / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    runtime_deps = pyproject["project"]["dependencies"]
+    assert any(
+        dep.startswith(("fastapi[standard]", "fastapi-cli"))
+        for dep in runtime_deps
+    ), runtime_deps
+    cli_mod = importlib.import_module("fastapi_cli.cli")
+    assert hasattr(cli_mod, "main")
