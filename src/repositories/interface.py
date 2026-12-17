@@ -1,5 +1,6 @@
 import importlib
 import asyncio
+import inspect
 import threading
 import functools
 
@@ -201,7 +202,7 @@ class RepositoryInterface:
                 self._connection_string,
                 server_api=ServerApi("1"),
                 maxIdleTimeMS=30000,
-                minPoolSize=1,
+                minPoolSize=0,
                 maxPoolSize=self._max_pool_size,
                 serverSelectionTimeoutMS=60000,
             )
@@ -240,6 +241,31 @@ class RepositoryInterface:
         if not getattr(self, '_initialized', False):
             raise RepositoryNotInitializedException()
         return self._collection
+
+    @classmethod
+    async def close_all(cls) -> None:
+        """Close all initialized MongoDB clients and reset singletons."""
+        with cls._global_thread_lock:
+            instances = list(cls._global_instances.values())
+            cls._global_instances.clear()
+
+        for instance in instances:
+            client = getattr(instance, "_client", None)
+            if client is not None:
+                try:
+                    result = client.close()
+                    if inspect.isawaitable(result):
+                        await result
+                except Exception as exc:
+                    logger.warning(
+                        "Error closing MongoDB client for %s: %s",
+                        type(instance).__name__,
+                        exc,
+                    )
+            instance._initialized = False
+            init_event = getattr(instance, "_initialized_event", None)
+            if init_event is not None:
+                init_event.clear()
 
     @classmethod
     def get_model_repo(cls, model: ApiBaseModel) -> Self:

@@ -1,0 +1,17 @@
+.git/
+.github/
+.venv/
+infinity_env/
+tests/
+docs/
+.pylint.d/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.pyc
+Dockerfile
+compose.yaml
+Makefile
+*.log
+.env
+.env.*
