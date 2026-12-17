@@ -1,4 +1,6 @@
+from datetime import datetime, timezone
 import json
+import math
 import os
 import tempfile
 from typing import Self, Tuple
@@ -13,8 +15,10 @@ from rocketpy.motors.solid_motor import SolidMotor
 from rocketpy.motors.liquid_motor import LiquidMotor
 from rocketpy.motors.hybrid_motor import HybridMotor
 from rocketpy import (
+    CylindricalTank,
     LevelBasedTank,
     MassBasedTank,
+    SphericalTank,
     UllageBasedTank,
 )
 from rocketpy.rocket.aero_surface import (
@@ -139,13 +143,121 @@ class FlightService:
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _matches_isa_profile(fn, isa_fn) -> bool:
+        """Return True when fn matches RocketPy's reference ISA Function."""
+        if isa_fn is None:
+            return False
+        if fn is isa_fn:
+            return True
+        if not (isinstance(fn, Function) and isinstance(isa_fn, Function)):
+            return False
+        arrays = (
+            getattr(fn, "x_array", None),
+            getattr(fn, "y_array", None),
+            getattr(isa_fn, "x_array", None),
+            getattr(isa_fn, "y_array", None),
+        )
+        if not all(isinstance(arr, np.ndarray) for arr in arrays):
+            return False
+        fn_x, fn_y, isa_x, isa_y = arrays
+        if fn_x.shape != isa_x.shape or fn_y.shape != isa_y.shape:
+            return False
+        return bool(np.allclose(fn_x, isa_x) and np.allclose(fn_y, isa_y))
+
+    @staticmethod
+    def _extract_env_profile(fn, isa_fn=None):
+        """Extract an API-compatible scalar or tabulated profile from Function."""
+        if fn is None or FlightService._matches_isa_profile(fn, isa_fn):
+            return None
+
+        source = getattr(fn, "source", fn)
+        if (
+            isinstance(source, (int, float))
+            and not isinstance(source, bool)
+            and math.isfinite(source)
+        ):
+            return float(source)
+
+        if (
+            isinstance(source, np.ndarray)
+            and source.ndim == 2
+            and source.shape[1] == 2
+        ):
+            return [(float(x), float(y)) for x, y in source]
+
+        if isinstance(source, (list, tuple)) and all(
+            isinstance(item, (list, tuple, np.ndarray)) and len(item) == 2
+            for item in source
+        ):
+            return [(float(x), float(y)) for x, y in source]
+
+        if isinstance(fn, Function):
+            fn_x = getattr(fn, "x_array", None)
+            fn_y = getattr(fn, "y_array", None)
+            if (
+                isinstance(fn_x, np.ndarray)
+                and isinstance(fn_y, np.ndarray)
+                and len(fn_x) > 0
+                and len(fn_x) == len(fn_y)
+            ):
+                return [(float(x), float(y)) for x, y in zip(fn_x, fn_y)]
+
+        return None
+
+    @staticmethod
     def _extract_environment(env) -> EnvironmentModel:
+        date = getattr(env, "date", None)
+        if isinstance(date, (list, tuple)):
+            dt_attr = getattr(env, "datetime_date", None)
+            if isinstance(dt_attr, datetime):
+                date = dt_attr
+            elif len(date) >= 3:
+                date = datetime(
+                    int(date[0]),
+                    int(date[1]),
+                    int(date[2]),
+                    int(date[3]) if len(date) > 3 else 0,
+                    int(date[4]) if len(date) > 4 else 0,
+                    int(date[5]) if len(date) > 5 else 0,
+                    tzinfo=timezone.utc,
+                )
+            else:
+                date = None
+
+        pressure = None
+        temperature = None
+        wind_u = None
+        wind_v = None
+        if env.atmospheric_model_type == "custom_atmosphere":
+            pressure = FlightService._extract_env_profile(
+                getattr(env, "pressure", None),
+                getattr(env, "pressure_ISA", None),
+            )
+            temperature = FlightService._extract_env_profile(
+                getattr(env, "temperature", None),
+                getattr(env, "temperature_ISA", None),
+            )
+            wind_u = FlightService._extract_env_profile(
+                getattr(env, "wind_velocity_x", None)
+            )
+            wind_v = FlightService._extract_env_profile(
+                getattr(env, "wind_velocity_y", None)
+            )
+
+        atm_file = getattr(env, "atmospheric_model_file", None)
         return EnvironmentModel(
             latitude=env.latitude,
             longitude=env.longitude,
             elevation=env.elevation,
+            pressure=pressure,
+            temperature=temperature,
+            wind_u=wind_u,
+            wind_v=wind_v,
             atmospheric_model_type=env.atmospheric_model_type,
-            date=env.date,
+            atmospheric_model_file=(
+                atm_file if isinstance(atm_file, str) else None
+            ),
+            date=date,
         )
 
     @staticmethod
@@ -246,6 +358,104 @@ class FlightService:
         return density
 
     @staticmethod
+    def _segment_constant_radius(bounds, func):
+        """Return scalar radius if a geometry segment is constant, else None."""
+        source = getattr(func, "source", None)
+        if (
+            isinstance(source, (int, float))
+            and not isinstance(source, bool)
+            and math.isfinite(source)
+        ):
+            return float(source)
+
+        lo, hi = float(bounds[0]), float(bounds[1])
+        if hi <= lo:
+            val = float(func(lo))
+            return val if math.isfinite(val) else None
+
+        samples = [float(func(float(z))) for z in np.linspace(lo, hi, 9)]
+        if all(math.isfinite(v) for v in samples) and all(
+            math.isclose(v, samples[0], rel_tol=1e-9, abs_tol=1e-9)
+            for v in samples[1:]
+        ):
+            return samples[0]
+        return None
+
+    @staticmethod
+    def _extract_tank_geometry(geometry) -> dict:
+        """Preserve spherical/cylindrical geometry or discretize varying segments."""
+        if isinstance(geometry, SphericalTank):
+            total_h = float(getattr(geometry, "total_height", 0.0))
+            if total_h > 0:
+                return {
+                    "geometry_kind": "spherical",
+                    "radius": 0.5 * total_h,
+                }
+
+        if isinstance(geometry, CylindricalTank):
+            items = list(geometry.geometry.items())
+            if len(items) == 1:
+                const_r = FlightService._segment_constant_radius(*items[0])
+                if const_r is not None:
+                    return {
+                        "geometry_kind": "cylindrical",
+                        "radius": const_r,
+                        "height": float(geometry.total_height),
+                        "spherical_caps": False,
+                    }
+            elif len(items) == 3:
+                const_radii = [
+                    (idx, r)
+                    for idx, item in enumerate(items)
+                    if (r := FlightService._segment_constant_radius(*item))
+                    is not None
+                ]
+                if len(const_radii) == 1:
+                    mid_idx, radius = const_radii[0]
+                    cap_names = {
+                        getattr(
+                            getattr(items[i][1], "source", None),
+                            "__name__",
+                            "",
+                        )
+                        for i in range(3)
+                        if i != mid_idx
+                    }
+                    if cap_names == {"bottom_cap_radius", "upper_cap_radius"}:
+                        return {
+                            "geometry_kind": "cylindrical",
+                            "radius": radius,
+                            "height": float(geometry.total_height),
+                            "spherical_caps": True,
+                        }
+
+        geometry_segments = []
+        n_bins = 20
+        for bounds, func in geometry.geometry.items():
+            lo, hi = float(bounds[0]), float(bounds[1])
+            const_r = FlightService._segment_constant_radius(bounds, func)
+            if const_r is not None or hi <= lo:
+                val = (
+                    const_r
+                    if const_r is not None
+                    else float(func(0.5 * (lo + hi)))
+                )
+                geometry_segments.append(((lo, hi), val))
+                continue
+
+            step = (hi - lo) / n_bins
+            for idx in range(n_bins):
+                z0 = lo + idx * step
+                z1 = hi if idx == n_bins - 1 else lo + (idx + 1) * step
+                radius = float(func(0.5 * (z0 + z1)))
+                geometry_segments.append(((z0, z1), radius))
+
+        return {
+            "geometry_kind": "custom",
+            "geometry": geometry_segments,
+        }
+
+    @staticmethod
     def _extract_tanks(motor) -> list[MotorTank]:
         tanks: list[MotorTank] = []
         for entry in motor.positioned_tanks:
@@ -261,22 +471,10 @@ class FlightService:
                 case _:
                     tank_kind = TankKinds.MASS_FLOW
 
-            # Geometry round-trip is lossy: even if the client originally
-            # sent a cylindrical/spherical geometry, we discretise it back
-            # to the generic piecewise form on read. Every rocketpy tank
-            # geometry exposes its internal piecewise dict via
-            # `tank.geometry.geometry`, so this path covers all three
-            # geometry subclasses uniformly.
-            geometry_segments = [
-                (bounds, float(func(0)))
-                for bounds, func in tank.geometry.geometry.items()
-            ]
-
             data: dict = {
-                "geometry": {
-                    "geometry_kind": "custom",
-                    "geometry": geometry_segments,
-                },
+                "geometry": FlightService._extract_tank_geometry(
+                    tank.geometry
+                ),
                 "gas": TankFluids(
                     name=tank.gas.name,
                     density=FlightService._extract_fluid_density(tank.gas),
@@ -337,13 +535,16 @@ class FlightService:
         tail = None
 
         for surface, position in rocket.aerodynamic_surfaces:
-            match position:
-                case (_, _, z):
-                    pos_z = z
-                case [_, _, z]:
-                    pos_z = z
-                case _:
-                    pos_z = position
+            if hasattr(position, "z"):
+                pos_z = float(position.z)
+            else:
+                match position:
+                    case (_, _, z):
+                        pos_z = z
+                    case [_, _, z]:
+                        pos_z = z
+                    case _:
+                        pos_z = position
 
             match surface:
                 case RocketPyNoseCone():
@@ -467,6 +668,8 @@ class FlightService:
                 "verbose",
             )
             if (val := getattr(flight, attr, None)) is not None
+            and isinstance(val, (int, float))
+            and (isinstance(val, bool) or math.isfinite(val))
         }
 
         return FlightModel(

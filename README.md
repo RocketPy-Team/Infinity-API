@@ -10,23 +10,19 @@
 - Stores simulation input data in mongo-db
 
 ## Setup
-- [Install python3](https://www.python.org/downloads/) 3.11.5 or above
+- [Install uv](https://docs.astral.sh/uv/getting-started/installation/) (manages Python 3.12 via `.python-version`)
 - [install mongodb-atlas](https://www.mongodb.com/try/download/community)
-- Install dependencies `python3 -m pip install -r requirements.txt`
+- Install dependencies: `uv sync`
 
 ### Windows Users
-⚠️ **Known Issue**: `uvloop` does not support Windows and will fail during pip installation with:
-```
-RuntimeError: uvloop does not support Windows at the moment
-```
-
-**Recommended Solution**: Use Docker (easiest approach)
+⚠️ **Known Issue**: `uvloop` is Linux/macOS only (automatically skipped on Windows in `pyproject.toml`). Use `uv run uvicorn src:app --reload --port 3000` (without `--loop uvloop`) or Docker when running locally on Windows.
 
 ## Development
-- make format
-- make test
-- make clean
-- make build
+- `make format`
+- `make lint`
+- `make test`
+- `make clean`
+- `make build`
 
 ## Starting the server
 - Setup MONGODB_CONNECTION_STRING:
@@ -38,8 +34,8 @@ $ touch .env && echo MONGODB_CONNECTION_STRING="$ConnectionString" > .env
 - run docker compose: `docker-compose up --build -d`
 
 ### Standalone 
-- Dev: `python3 -m uvicorn src:app --reload --port 3000`
-- Prod: `gunicorn -k uvicorn.workers.UvicornWorker src:app -b 0.0.0.0:3000`
+- Dev: `uv run uvicorn src:app --reload --port 3000`
+- Prod: `uv run gunicorn -k uvicorn.workers.UvicornWorker src:app -b 0.0.0.0:3000`
 
 ## MCP Server
 - The MCP bridge is mounted directly on the FastAPI app and is available at `/mcp` alongside the REST API.

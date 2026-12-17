@@ -1,18 +1,18 @@
-FROM python:3.12.5-slim-bookworm
+FROM python:3.12-slim-bookworm
+
+COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /uvx /bin/
 
 EXPOSE 3000
 
 WORKDIR /app
 
-COPY ./requirements.txt /app/requirements.txt
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    PATH="/app/.venv/bin:$PATH"
 
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends git && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/* && \
-    pip3 install --no-cache-dir --upgrade -r /app/requirements.txt && \
-    apt-get purge -y --auto-remove && \
-    rm -rf /var/lib/apt/lists/*
+COPY pyproject.toml uv.lock .python-version /app/
+
+RUN uv sync --frozen --no-dev --no-install-project
 
 COPY ./src /app/src
 

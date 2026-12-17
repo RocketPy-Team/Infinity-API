@@ -51,12 +51,12 @@ def _build_rocketpy_tank_geometry(geometry):
     """
     if isinstance(geometry, CylindricalTankGeometry):
         return CylindricalTank(
-            radius=geometry.radius,
+            radius_function=geometry.radius,
             height=geometry.height,
             spherical_caps=geometry.spherical_caps,
         )
     if isinstance(geometry, SphericalTankGeometry):
-        return SphericalTank(radius=geometry.radius)
+        return SphericalTank(radius_function=geometry.radius)
     if isinstance(geometry, CustomTankGeometry):
         return TankGeometry(geometry_dict=dict(geometry.geometry))
     raise ValueError(
