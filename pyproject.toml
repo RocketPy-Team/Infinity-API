@@ -20,7 +20,7 @@ dependencies = [
   "dill>=0.3.8",
   "python-dotenv>=1.0.0",
   "python-multipart>=0.0.20",
-  "fastapi>=0.115.0",
+  "fastapi[standard]>=0.115.0",
   "uvloop>=0.21.0; sys_platform != 'win32'",
   "pydantic>=2.10.0",
   "numpy>=2.0.0",
@@ -41,7 +41,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-  "fastapi-cli[standard]>=0.0.32",
   "pytest>=8.0.0",
   "pytest-asyncio>=0.24.0",
   "httpx>=0.28.0",
