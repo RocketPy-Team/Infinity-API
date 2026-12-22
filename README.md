@@ -1,6 +1,6 @@
 # Infinity-API
 
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/RocketPy-Team/Infinity-API)
+[![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-2563EB?logo=bookstack&logoColor=white)](https://deepwiki.com/RocketPy-Team/Infinity-API)
 
 - API: https://api.rocketpy.org/
 - MCP Server: https://api.rocketpy.org/mcp/
