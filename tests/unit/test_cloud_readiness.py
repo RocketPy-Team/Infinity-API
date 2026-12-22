@@ -1,6 +1,7 @@
 """Tests for FastAPI Cloud readiness, logging, telemetry, and lifespan."""
 
 import importlib
+from importlib import metadata
 import os
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import pytest
 import yaml
 
 from src.api import app
+from src.mcp.server import build_mcp
 from src.repositories.interface import RepositoryInterface
 from src.telemetry import configure_telemetry, get_app_version
 
@@ -174,6 +176,13 @@ def test_deploy_workflow_is_release_gated():
             checkout["with"]["ref"] == "${{ github.event.release.tag_name }}"
         )
 
+    verify_steps = workflow["jobs"]["verify"]["steps"]
+    assert any(
+        "RELEASE_TAG" in step.get("env", {})
+        and "pyproject.toml" in step.get("run", "")
+        for step in verify_steps
+    )
+
 
 def test_runtime_dependencies_include_fastapi_cli():
     repo_root = Path(__file__).resolve().parents[2]
@@ -187,3 +196,34 @@ def test_runtime_dependencies_include_fastapi_cli():
     ), runtime_deps
     cli_mod = importlib.import_module("fastapi_cli.cli")
     assert hasattr(cli_mod, "main")
+
+
+def test_get_app_version_reads_pyproject_toml(monkeypatch):
+    repo_root = Path(__file__).resolve().parents[2]
+    expected = tomllib.loads(
+        (repo_root / "pyproject.toml").read_text(encoding="utf-8")
+    )["project"]["version"]
+    monkeypatch.setattr(
+        "src.telemetry.metadata.version",
+        MagicMock(side_effect=metadata.PackageNotFoundError("Infinity-API")),
+    )
+    assert get_app_version() == expected
+    assert build_mcp().version == expected
+
+
+def test_get_app_version_falls_back_to_metadata_and_default(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(
+        "src.telemetry._PYPROJECT_PATH", tmp_path / "missing.toml"
+    )
+    monkeypatch.setattr(
+        "src.telemetry.metadata.version",
+        MagicMock(return_value="9.9.9"),
+    )
+    assert get_app_version() == "9.9.9"
+    monkeypatch.setattr(
+        "src.telemetry.metadata.version",
+        MagicMock(side_effect=metadata.PackageNotFoundError("Infinity-API")),
+    )
+    assert get_app_version() == "0.0.0"

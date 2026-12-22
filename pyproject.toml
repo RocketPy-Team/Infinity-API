@@ -1,6 +1,6 @@
 [project]
 name = "Infinity-API"
-version = "3.1.0"
+version = "3.2.1"
 description = "RESTFULL open API for rocketpy"
 requires-python = ">=3.12"
 authors = [
@@ -51,9 +51,9 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "http://api.rocketpy.org/"
-Documentation = "http://api.rocketpy.org/docs"
-Repository = "https://github.com/RocketPy-Team/infinity-api"
+Homepage = "https://api.rocketpy.org/"
+Documentation = "https://api.rocketpy.org/docs"
+Repository = "https://github.com/RocketPy-Team/Infinity-API"
 "Bug Tracker" = "https://github.com/RocketPy-Team/Infinity-API/issues"
 
 [tool.pytest.ini_options]
