@@ -3,6 +3,7 @@
 import importlib
 from importlib import metadata
 import os
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -153,6 +154,38 @@ async def test_repository_close_all_closes_async_and_sync_clients():
     assert mock_instance._initialized is False
 
 
+def _assert_release_tag_step(repo_root: Path, step: dict) -> None:
+    assert step["env"]["RELEASE_TAG"] == "${{ github.event.release.tag_name }}"
+    cmd = shlex.split(step["run"].strip())
+    assert cmd[:3] == ["uv", "run", "python"]
+    python_cmd = [sys.executable, *cmd[3:]]
+
+    expected_version = tomllib.loads(
+        (repo_root / "pyproject.toml").read_text(encoding="utf-8")
+    )["project"]["version"]
+
+    for tag, should_pass in (
+        (f"v{expected_version}", True),
+        (expected_version, True),
+        ("v0.0.0", False),
+    ):
+        env = os.environ.copy()
+        env["RELEASE_TAG"] = tag
+        result = subprocess.run(
+            python_cmd,
+            cwd=repo_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert (result.returncode == 0) is should_pass, (
+            tag,
+            result.stdout,
+            result.stderr,
+        )
+
+
 def test_deploy_workflow_is_release_gated():
     repo_root = Path(__file__).resolve().parents[2]
     deploy_path = repo_root / ".github" / "workflows" / "deploy.yml"
@@ -177,11 +210,14 @@ def test_deploy_workflow_is_release_gated():
         )
 
     verify_steps = workflow["jobs"]["verify"]["steps"]
-    assert any(
-        "RELEASE_TAG" in step.get("env", {})
-        and "pyproject.toml" in step.get("run", "")
+    tag_steps = [
+        step
         for step in verify_steps
-    )
+        if "RELEASE_TAG" in step.get("env", {})
+        and "pyproject.toml" in step.get("run", "")
+    ]
+    assert len(tag_steps) == 1
+    _assert_release_tag_step(repo_root, tag_steps[0])
 
 
 def test_runtime_dependencies_include_fastapi_cli():
@@ -205,6 +241,11 @@ def test_get_app_version_reads_pyproject_toml(monkeypatch):
     )["project"]["version"]
     monkeypatch.setattr(
         "src.telemetry.metadata.version",
+        MagicMock(return_value="0.0.1-stale"),
+    )
+    assert get_app_version() == expected
+    monkeypatch.setattr(
+        "src.telemetry.metadata.version",
         MagicMock(side_effect=metadata.PackageNotFoundError("Infinity-API")),
     )
     assert get_app_version() == expected
@@ -222,6 +263,20 @@ def test_get_app_version_falls_back_to_metadata_and_default(
         MagicMock(return_value="9.9.9"),
     )
     assert get_app_version() == "9.9.9"
+    monkeypatch.setattr(
+        "src.telemetry.metadata.version",
+        MagicMock(side_effect=metadata.PackageNotFoundError("Infinity-API")),
+    )
+    assert get_app_version() == "0.0.0"
+
+    bad_utf8 = tmp_path / "invalid.toml"
+    bad_utf8.write_bytes(b"\xff\xfe")
+    monkeypatch.setattr("src.telemetry._PYPROJECT_PATH", bad_utf8)
+    monkeypatch.setattr(
+        "src.telemetry.metadata.version",
+        MagicMock(return_value="8.8.8"),
+    )
+    assert get_app_version() == "8.8.8"
     monkeypatch.setattr(
         "src.telemetry.metadata.version",
         MagicMock(side_effect=metadata.PackageNotFoundError("Infinity-API")),

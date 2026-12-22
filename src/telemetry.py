@@ -23,7 +23,7 @@ def _read_pyproject_version(pyproject_path: Path | None = None) -> str | None:
     path = _PYPROJECT_PATH if pyproject_path is None else pyproject_path
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return None
     project = data.get("project")
     if isinstance(project, dict):
