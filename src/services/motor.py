@@ -149,6 +149,36 @@ def _build_generic_chamber_patch(
     return Polygon(np.column_stack([x, y]))
 
 
+def _extract_grain_params(
+    motor: MotorModel, motor_label: str
+) -> tuple[dict, dict]:
+    """Validate required grain fields and collect optional throat_radius."""
+    grain_params = {
+        'grain_number': motor.grain_number,
+        'grain_density': motor.grain_density,
+        'grain_outer_radius': motor.grain_outer_radius,
+        'grain_initial_inner_radius': motor.grain_initial_inner_radius,
+        'grain_initial_height': motor.grain_initial_height,
+        'grain_separation': motor.grain_separation,
+        'grains_center_of_mass_position': (
+            motor.grains_center_of_mass_position
+        ),
+    }
+    missing = [key for key, value in grain_params.items() if value is None]
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"{motor_label} requires grain configuration: missing "
+                + ', '.join(missing)
+            ),
+        )
+    optional_params = {}
+    if motor.throat_radius is not None:
+        optional_params['throat_radius'] = motor.throat_radius
+    return grain_params, optional_params
+
+
 class MotorService:
     _motor: RocketPyMotor
 
@@ -192,44 +222,18 @@ class MotorService:
             case MotorKinds.LIQUID:
                 rocketpy_motor = LiquidMotor(**motor_core)
             case MotorKinds.HYBRID:
+                grain_params, optional_params = _extract_grain_params(
+                    motor, "Hybrid motor"
+                )
                 rocketpy_motor = HybridMotor(
                     **motor_core,
-                    throat_radius=motor.throat_radius,
-                    grain_number=motor.grain_number,
-                    grain_density=motor.grain_density,
-                    grain_outer_radius=motor.grain_outer_radius,
-                    grain_initial_inner_radius=motor.grain_initial_inner_radius,
-                    grain_initial_height=motor.grain_initial_height,
-                    grain_separation=motor.grain_separation,
-                    grains_center_of_mass_position=motor.grains_center_of_mass_position,
+                    **grain_params,
+                    **optional_params,
                 )
             case MotorKinds.SOLID:
-                grain_params = {
-                    'grain_number': motor.grain_number,
-                    'grain_density': motor.grain_density,
-                    'grain_outer_radius': motor.grain_outer_radius,
-                    'grain_initial_inner_radius': motor.grain_initial_inner_radius,
-                    'grain_initial_height': motor.grain_initial_height,
-                    'grain_separation': motor.grain_separation,
-                    'grains_center_of_mass_position': motor.grains_center_of_mass_position,
-                }
-
-                missing = [
-                    key for key, value in grain_params.items() if value is None
-                ]
-                if missing:
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                        detail=(
-                            "Solid motor requires grain configuration: missing "
-                            + ', '.join(missing)
-                        ),
-                    )
-
-                optional_params = {}
-                if motor.throat_radius is not None:
-                    optional_params['throat_radius'] = motor.throat_radius
-
+                grain_params, optional_params = _extract_grain_params(
+                    motor, "Solid motor"
+                )
                 rocketpy_motor = SolidMotor(
                     **motor_core,
                     **grain_params,
