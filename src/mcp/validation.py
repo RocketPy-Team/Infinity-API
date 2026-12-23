@@ -185,7 +185,10 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
                 threshold=0.0,
             )
         )
-    elif flight_model.rail_length < 1.0:
+    elif (
+        flight_model.initial_solution is None
+        and flight_model.rail_length < 1.0
+    ):
         findings.append(
             ValidationFinding(
                 severity="warning",
@@ -198,6 +201,23 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
                 threshold=1.0,
             )
         )
+
+    if flight_model.initial_solution is not None:
+        initial_z = flight_model.initial_solution[3]
+        elevation = flight_model.environment.elevation
+        if initial_z < elevation:
+            findings.append(
+                ValidationFinding(
+                    severity="error",
+                    code="INITIAL_ALTITUDE_BELOW_GROUND",
+                    message=(
+                        f"Initial altitude ({initial_z:.2f} m ASL) is below "
+                        f"launch site elevation ({elevation:.2f} m ASL)."
+                    ),
+                    value=float(initial_z),
+                    threshold=float(elevation),
+                )
+            )
 
     parachutes = flight_model.rocket.parachutes or []
     if not parachutes and not flight_model.terminate_on_apogee:

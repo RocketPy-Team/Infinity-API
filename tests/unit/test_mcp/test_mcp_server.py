@@ -541,3 +541,71 @@ async def test_mcp_validation_edge_cases_and_impact_nullability(monkeypatch):
         assert comp["baseline"]["drift_distance_m"] is not None
         assert comp["variants"][0]["summary"]["drift_distance_m"] is None
         assert comp["variants"][0]["delta_drift_distance_m"] is None
+
+        # initial_solution skips short-rail and rail-exit velocity warnings,
+        # while still enforcing RocketPy's rail_length > 0 requirement.
+        air_start = deepcopy(hobby)
+        air_start["rail_length"] = 0.5
+        air_start["terminate_on_apogee"] = True
+        air_start["environment"]["elevation"] = 100.0
+        air_start["initial_solution"] = [
+            0.0,
+            0.0,
+            0.0,
+            500.0,
+            0.0,
+            0.0,
+            5.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ]
+        air_report = _unwrap_data(
+            await client.call_tool(
+                "validate_flight_design", {"flight": air_start}
+            )
+        )
+        assert air_report["valid"] is True
+        assert not any(
+            f["code"] == "RAIL_LENGTH_SHORT" for f in air_report["findings"]
+        )
+
+        air_sim = _unwrap_data(
+            await client.call_tool(
+                "simulate_flight_inline", {"flight": air_start}
+            )
+        )
+        assert not any(
+            "Low rail-exit velocity" in w for w in air_sim["warnings"]
+        )
+
+        air_start_zero_rail = deepcopy(air_start)
+        air_start_zero_rail["rail_length"] = 0.0
+        zr_report = _unwrap_data(
+            await client.call_tool(
+                "validate_flight_design", {"flight": air_start_zero_rail}
+            )
+        )
+        assert zr_report["valid"] is False
+        assert any(
+            f["code"] == "RAIL_LENGTH_INVALID" and f["severity"] == "error"
+            for f in zr_report["findings"]
+        )
+
+        below_ground = deepcopy(air_start)
+        below_ground["initial_solution"][3] = 50.0
+        bg_report = _unwrap_data(
+            await client.call_tool(
+                "validate_flight_design", {"flight": below_ground}
+            )
+        )
+        assert bg_report["valid"] is False
+        assert any(
+            f["code"] == "INITIAL_ALTITUDE_BELOW_GROUND"
+            and f["severity"] == "error"
+            for f in bg_report["findings"]
+        )
