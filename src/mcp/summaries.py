@@ -260,7 +260,10 @@ def summarize_flight(
         _safe_float(getattr(rocketpy_flight, "out_of_rail_velocity", 0.0), 0.0)
         or 0.0
     )
-    if out_of_rail_vel < 15.0:
+    if (
+        not getattr(rocketpy_flight, "_initial_solution_given", False)
+        and out_of_rail_vel < 15.0
+    ):
         warnings_list.append(
             f"Low rail-exit velocity ({out_of_rail_vel:.2f} m/s)"
         )

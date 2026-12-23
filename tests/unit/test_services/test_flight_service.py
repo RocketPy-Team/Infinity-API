@@ -356,3 +356,153 @@ def test_extract_tanks_preserves_spherical_cylindrical_and_varying_geometry():
     for name, expected_vol in expected_volumes.items():
         actual_vol = float(rebuilt_by_name[name].geometry.total_volume)
         assert actual_vol == pytest.approx(expected_vol, rel=1e-2)
+
+
+def test_flight_simulation_with_initial_solution():
+    init_sol = [
+        0.0,
+        0.0,
+        0.0,
+        500.0,
+        0.0,
+        0.0,
+        100.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+    base_model = _sample_flight_model()
+    payload = base_model.model_dump()
+    payload["terminate_on_apogee"] = True
+    payload["initial_solution"] = init_sol
+    model = FlightModel(**payload)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        service = FlightService.from_flight_model(model)
+
+    assert service.flight._initial_solution_given is True
+    assert service.flight.apogee > 500.0
+    assert service.get_flight_simulation().initial_solution == init_sol
+    extracted = FlightService._extract_flight(
+        service.flight, model.environment, model.rocket
+    )
+    assert extracted.initial_solution == init_sol
+
+    rail_payload = base_model.model_dump()
+    rail_payload["terminate_on_apogee"] = True
+    rail_model = FlightModel(**rail_payload)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rail_service = FlightService.from_flight_model(rail_model)
+    rail_extracted = FlightService._extract_flight(
+        rail_service.flight, rail_model.environment, rail_model.rocket
+    )
+    assert rail_extracted.initial_solution is None
+
+
+@pytest.mark.parametrize(
+    "bad_init",
+    [
+        [0.0] * 13,
+        [0.0] * 15,
+        [
+            0.0,
+            0.0,
+            0.0,
+            500.0,
+            0.0,
+            0.0,
+            float("nan"),
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ],
+        [
+            0.0,
+            0.0,
+            0.0,
+            500.0,
+            0.0,
+            0.0,
+            float("inf"),
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ],
+        [
+            0.0,
+            0.0,
+            0.0,
+            500.0,
+            0.0,
+            0.0,
+            100.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ],
+        [
+            0.0,
+            0.0,
+            0.0,
+            500.0,
+            0.0,
+            0.0,
+            100.0,
+            2.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ],
+    ],
+)
+def test_initial_solution_validation_rejects_non_finite_and_bad_quaternion(
+    bad_init,
+):
+    payload = _sample_flight_model().model_dump()
+    payload["initial_solution"] = bad_init
+    with pytest.raises(ValueError):
+        FlightModel(**payload)
+
+
+def test_initial_solution_accepts_rounded_unit_quaternion():
+    payload = _sample_flight_model().model_dump()
+    payload["initial_solution"] = [
+        0.0,
+        0.0,
+        0.0,
+        500.0,
+        0.0,
+        0.0,
+        100.0,
+        0.7071,
+        0.7071,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+    model = FlightModel(**payload)
+    assert model.initial_solution is not None
+    assert len(model.initial_solution) == 14

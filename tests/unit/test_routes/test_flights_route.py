@@ -160,6 +160,120 @@ def test_create_flight_from_references_not_found(
     assert response.json() == {'detail': 'Not Found'}
 
 
+def test_create_flight_with_initial_solution(
+    stub_flight_dump, mock_controller_instance
+):
+    init_sol = [
+        0.0,
+        0.0,
+        0.0,
+        500.0,
+        0.0,
+        0.0,
+        100.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+    stub_flight_dump['initial_solution'] = init_sol
+    mock_controller_instance.post_flight = AsyncMock(
+        return_value=FlightCreated(flight_id='123')
+    )
+    response = client.post('/flights/', json=stub_flight_dump)
+    assert response.status_code == 201
+    mock_controller_instance.post_flight.assert_called_once_with(
+        FlightModel(**stub_flight_dump)
+    )
+
+
+def test_create_flight_from_references_with_initial_solution(
+    stub_flight_reference_payload, mock_controller_instance
+):
+    init_sol = [
+        0.0,
+        0.0,
+        0.0,
+        500.0,
+        0.0,
+        0.0,
+        100.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+    stub_flight_reference_payload['flight']['initial_solution'] = init_sol
+    mock_controller_instance.create_flight_from_references = AsyncMock(
+        return_value=FlightCreated(flight_id='123')
+    )
+    response = client.post(
+        '/flights/from-references', json=stub_flight_reference_payload
+    )
+    assert response.status_code == 201
+    mock_controller_instance.create_flight_from_references.assert_called_once_with(
+        FlightWithReferencesRequest(**stub_flight_reference_payload)
+    )
+
+
+@pytest.mark.parametrize(
+    'bad_init',
+    [
+        [0.0] * 13,
+        [
+            0.0,
+            0.0,
+            0.0,
+            500.0,
+            0.0,
+            0.0,
+            100.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ],
+        [
+            0.0,
+            0.0,
+            0.0,
+            500.0,
+            0.0,
+            0.0,
+            100.0,
+            2.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ],
+    ],
+)
+def test_create_flight_rejects_invalid_initial_solution(
+    stub_flight_dump, stub_flight_reference_payload, bad_init
+):
+    stub_flight_dump['initial_solution'] = bad_init
+    response = client.post('/flights/', json=stub_flight_dump)
+    assert response.status_code == 422
+
+    stub_flight_reference_payload['flight']['initial_solution'] = bad_init
+    ref_response = client.post(
+        '/flights/from-references', json=stub_flight_reference_payload
+    )
+    assert ref_response.status_code == 422
+
+
 def test_create_flight_from_references_server_error(
     stub_flight_reference_payload, mock_controller_instance
 ):

@@ -46,6 +46,10 @@ All physical inputs and outputs use **SI units** unless noted:
   `custom`.
 - **Flight**: `inclination` is degrees from horizontal (`90` = vertical,
   `85` = 5 deg off vertical); `heading` is degrees clockwise from North.
+  Optional `initial_solution` is a 14-element SI state vector
+  `[t, x, y, z, vx, vy, vz, e0, e1, e2, e3, w1, w2, w3]` with a unit attitude
+  quaternion `(e0..e3)` that bypasses the launch rail (for upper stages or
+  air-starts); RocketPy still requires `rail_length > 0` (leave default `1.0`).
 
 ## Recommended Agent Workflow
 1. Read `rocketpy://presets` or call `list_presets` + `get_preset` to start from

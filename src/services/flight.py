@@ -672,6 +672,14 @@ class FlightService:
             and (isinstance(val, bool) or math.isfinite(val))
         }
 
+        initial_solution = None
+        if getattr(flight, "_initial_solution_given", False):
+            raw_init = getattr(flight, "initial_solution", None)
+            if raw_init is not None and len(raw_init) == 14:
+                candidate = [float(val) for val in raw_init]
+                if all(math.isfinite(val) for val in candidate):
+                    initial_solution = candidate
+
         return FlightModel(
             environment=env,
             rocket=rocket,
@@ -681,6 +689,7 @@ class FlightService:
             equations_of_motion=eom,
             inclination=flight.inclination,
             heading=flight.heading,
+            initial_solution=initial_solution,
             **optional,
         )
 
