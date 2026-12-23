@@ -75,11 +75,10 @@ class MotorModel(ApiBaseModel):
         return value
 
     @model_validator(mode='after')
-    # TODO: extend guard to check motor kinds and tank kinds specifics
     def validate_motor_kind(self):
         if (
             self.motor_kind not in (MotorKinds.SOLID, MotorKinds.GENERIC)
-            and self.tanks is None
+            and not self.tanks
         ):
             raise ValueError(
                 "Tanks must be provided for liquid and hybrid motors."

@@ -13,6 +13,7 @@ from rocketpy import (
     GenericMotor,
     Fluid,
     Function,
+    HybridMotor,
     LevelBasedTank,
     LiquidMotor,
     MassBasedTank,
@@ -29,7 +30,6 @@ from src.services.motor import (
     _build_rocketpy_fluid,
     _build_rocketpy_tank_geometry,
 )
-
 
 _LIQUID_CORE = {
     'thrust_source': [[0, 1000], [1, 500]],
@@ -310,3 +310,99 @@ class TestGenericMotorGuard:
             ],
         )
         assert MotorService.from_motor_model(motor_model).motor is not None
+
+
+_HYBRID_CORE = {
+    'thrust_source': [[0, 1000], [1, 500]],
+    'burn_time': 1.0,
+    'nozzle_radius': 0.05,
+    'dry_mass': 5.0,
+    'dry_inertia': [0.1, 0.1, 0.01],
+    'center_of_dry_mass_position': 0.0,
+    'motor_kind': 'HYBRID',
+    'grain_number': 1,
+    'grain_density': 900.0,
+    'grain_outer_radius': 0.04,
+    'grain_initial_inner_radius': 0.015,
+    'grain_initial_height': 0.3,
+    'grain_separation': 0.0,
+    'grains_center_of_mass_position': 0.2,
+}
+
+
+class TestHybridMotorGuard:
+    def test_complete_hybrid_motor_builds_with_default_throat_radius(self):
+        tank = _level_tank(
+            {
+                'geometry_kind': 'cylindrical',
+                'radius': 0.1,
+                'height': 0.5,
+            }
+        )
+        service = MotorService.from_motor_model(
+            MotorModel(**_HYBRID_CORE, tanks=[tank])
+        )
+        assert isinstance(service.motor, HybridMotor)
+        assert service.motor.throat_radius == pytest.approx(0.01)
+        assert len(service.motor.positioned_tanks) == 1
+
+    def test_hybrid_motor_custom_throat_radius_forwarded(self):
+        tank = _level_tank(
+            {
+                'geometry_kind': 'cylindrical',
+                'radius': 0.1,
+                'height': 0.5,
+            }
+        )
+        service = MotorService.from_motor_model(
+            MotorModel(**_HYBRID_CORE, throat_radius=0.02, tanks=[tank])
+        )
+        assert isinstance(service.motor, HybridMotor)
+        assert service.motor.throat_radius == pytest.approx(0.02)
+
+    @pytest.mark.parametrize(
+        'missing',
+        [
+            'grain_number',
+            'grain_density',
+            'grain_outer_radius',
+            'grain_initial_inner_radius',
+            'grain_initial_height',
+            'grain_separation',
+            'grains_center_of_mass_position',
+        ],
+    )
+    def test_missing_single_hybrid_grain_field_is_422(self, missing):
+        tank = _level_tank(
+            {
+                'geometry_kind': 'cylindrical',
+                'radius': 0.1,
+                'height': 0.5,
+            }
+        )
+        payload = {**_HYBRID_CORE, 'tanks': [tank], missing: None}
+        with pytest.raises(HTTPException) as exc:
+            MotorService.from_motor_model(MotorModel(**payload))
+        assert exc.value.status_code == 422
+        assert missing in exc.value.detail
+        assert 'Hybrid motor requires grain configuration' in exc.value.detail
+
+    def test_missing_multiple_hybrid_grain_fields_reported_together(self):
+        tank = _level_tank(
+            {
+                'geometry_kind': 'cylindrical',
+                'radius': 0.1,
+                'height': 0.5,
+            }
+        )
+        payload = {
+            **_HYBRID_CORE,
+            'tanks': [tank],
+            'grain_number': None,
+            'grain_density': None,
+        }
+        with pytest.raises(HTTPException) as exc:
+            MotorService.from_motor_model(MotorModel(**payload))
+        assert exc.value.status_code == 422
+        assert 'grain_number' in exc.value.detail
+        assert 'grain_density' in exc.value.detail

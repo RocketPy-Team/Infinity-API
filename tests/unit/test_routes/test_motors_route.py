@@ -387,6 +387,14 @@ def test_create_motor_invalid_input_post_instantiation(stub_motor_dump):
     assert response.status_code == 422
 
 
+@pytest.mark.parametrize('motor_kind', ['LIQUID', 'HYBRID'])
+def test_create_motor_empty_tanks_rejected(stub_motor_dump, motor_kind):
+    stub_motor_dump.update({'motor_kind': motor_kind, 'tanks': []})
+    response = client.post('/motors/', json=stub_motor_dump)
+    assert response.status_code == 422
+    assert 'Tanks must be provided' in json.dumps(response.json())
+
+
 def test_create_motor_server_error(stub_motor_dump, mock_controller_instance):
     mock_response = AsyncMock(side_effect=HTTPException(status_code=500))
     mock_controller_instance.post_motor = mock_response
