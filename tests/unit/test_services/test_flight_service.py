@@ -1,10 +1,12 @@
 """End-to-end service tests against the real rocketpy 1.14.x package."""
 
 from datetime import datetime, timezone
+import json
 import math
 from pathlib import Path
 import warnings
 
+from fastapi import HTTPException
 import pytest
 import rocketpy
 from rocketpy import (
@@ -16,6 +18,7 @@ from rocketpy import (
     TankGeometry,
 )
 
+from src.controllers.flight import FlightController
 from src.models.environment import EnvironmentModel
 from src.models.flight import FlightModel
 from src.models.motor import MotorKinds, MotorModel
@@ -356,3 +359,259 @@ def test_extract_tanks_preserves_spherical_cylindrical_and_varying_geometry():
     for name, expected_vol in expected_volumes.items():
         actual_vol = float(rebuilt_by_name[name].geometry.total_volume)
         assert actual_vol == pytest.approx(expected_vol, rel=1e-2)
+
+
+def test_flight_simulation_with_initial_solution():
+    init_sol = [
+        0.0,
+        0.0,
+        0.0,
+        500.0,
+        0.0,
+        0.0,
+        100.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+    base_model = _sample_flight_model()
+    payload = base_model.model_dump()
+    payload["terminate_on_apogee"] = True
+    payload["initial_solution"] = init_sol
+    model = FlightModel(**payload)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        service = FlightService.from_flight_model(model)
+
+    assert service.flight._initial_solution_given is True
+    assert service.flight.apogee > 500.0
+    assert service.get_flight_simulation().initial_solution == init_sol
+    extracted = FlightService._extract_flight(
+        service.flight, model.environment, model.rocket
+    )
+    assert extracted.initial_solution == init_sol
+
+    rail_payload = base_model.model_dump()
+    rail_payload["terminate_on_apogee"] = True
+    rail_model = FlightModel(**rail_payload)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rail_service = FlightService.from_flight_model(rail_model)
+    rail_extracted = FlightService._extract_flight(
+        rail_service.flight, rail_model.environment, rail_model.rocket
+    )
+    assert rail_extracted.initial_solution is None
+
+
+@pytest.mark.parametrize(
+    "bad_init",
+    [
+        [0.0] * 13,
+        [0.0] * 15,
+        [
+            0.0,
+            0.0,
+            0.0,
+            500.0,
+            0.0,
+            0.0,
+            float("nan"),
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ],
+        [
+            0.0,
+            0.0,
+            0.0,
+            500.0,
+            0.0,
+            0.0,
+            float("inf"),
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ],
+        [
+            0.0,
+            0.0,
+            0.0,
+            500.0,
+            0.0,
+            0.0,
+            100.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ],
+        [
+            0.0,
+            0.0,
+            0.0,
+            500.0,
+            0.0,
+            0.0,
+            100.0,
+            2.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ],
+    ],
+)
+def test_initial_solution_validation_rejects_non_finite_and_bad_quaternion(
+    bad_init,
+):
+    payload = _sample_flight_model().model_dump()
+    payload["initial_solution"] = bad_init
+    with pytest.raises(ValueError):
+        FlightModel(**payload)
+
+
+def test_initial_solution_accepts_rounded_unit_quaternion():
+    payload = _sample_flight_model().model_dump()
+    payload["initial_solution"] = [
+        0.0,
+        0.0,
+        0.0,
+        500.0,
+        0.0,
+        0.0,
+        100.0,
+        0.7071,
+        0.7071,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+    model = FlightModel(**payload)
+    assert model.initial_solution is not None
+    assert len(model.initial_solution) == 14
+
+
+def test_flight_rpy_roundtrip_preserves_initial_solution():
+    init_sol = [
+        5.0,
+        0.0,
+        0.0,
+        500.0,
+        0.0,
+        0.0,
+        100.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+    base_model = _sample_flight_model()
+    air_payload = base_model.model_dump()
+    air_payload["terminate_on_apogee"] = True
+    air_payload["initial_solution"] = init_sol
+    air_model = FlightModel(**air_payload)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        air_service = FlightService.from_flight_model(air_model)
+
+    air_rpy = air_service.get_flight_rpy()
+    restored_air = FlightService.from_rpy(air_rpy)
+    _, _, _, air_out = restored_air.extract_models()
+    assert restored_air.flight._initial_solution_given is True
+    assert air_out.initial_solution == pytest.approx(init_sol)
+
+    # Simulate a native RocketPy .rpy without top-level provenance flag.
+    native_air = json.loads(air_rpy)
+    native_air.pop("initial_solution_given", None)
+    restored_native_air = FlightService.from_rpy(
+        json.dumps(native_air).encode()
+    )
+    _, _, _, native_air_out = restored_native_air.extract_models()
+    assert restored_native_air.flight._initial_solution_given is True
+    assert native_air_out.initial_solution == pytest.approx(init_sol)
+
+    # Ordinary rail-launch flight stays initial_solution=None in both modes.
+    rail_payload = base_model.model_dump()
+    rail_payload["terminate_on_apogee"] = True
+    rail_model = FlightModel(**rail_payload)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rail_service = FlightService.from_flight_model(rail_model)
+
+    rail_rpy = rail_service.get_flight_rpy()
+    restored_rail = FlightService.from_rpy(rail_rpy)
+    _, _, _, rail_out = restored_rail.extract_models()
+    assert restored_rail.flight._initial_solution_given is False
+    assert rail_out.initial_solution is None
+
+    native_rail = json.loads(rail_rpy)
+    native_rail.pop("initial_solution_given", None)
+    restored_native_rail = FlightService.from_rpy(
+        json.dumps(native_rail).encode()
+    )
+    _, _, _, native_rail_out = restored_native_rail.extract_models()
+    assert restored_native_rail.flight._initial_solution_given is False
+    assert native_rail_out.initial_solution is None
+
+
+@pytest.mark.asyncio
+async def test_import_flight_from_rpy_invalid_initial_solution_returns_422():
+    init_sol = [
+        5.0,
+        0.0,
+        0.0,
+        500.0,
+        0.0,
+        0.0,
+        100.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+    payload = _sample_flight_model().model_dump()
+    payload["terminate_on_apogee"] = True
+    payload["initial_solution"] = init_sol
+    model = FlightModel(**payload)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        service = FlightService.from_flight_model(model)
+
+    rpy_data = json.loads(service.get_flight_rpy())
+    rpy_data["initial_solution_given"] = True
+    rpy_data["simulation"]["initial_solution"][7:11] = [2.0, 0.0, 0.0, 0.0]
+
+    with pytest.raises(HTTPException) as exc_info:
+        await FlightController().import_flight_from_rpy(
+            json.dumps(rpy_data).encode()
+        )
+    assert exc_info.value.status_code == 422
+    assert "quaternion" in str(exc_info.value.detail).lower()

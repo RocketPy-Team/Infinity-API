@@ -541,3 +541,315 @@ async def test_mcp_validation_edge_cases_and_impact_nullability(monkeypatch):
         assert comp["baseline"]["drift_distance_m"] is not None
         assert comp["variants"][0]["summary"]["drift_distance_m"] is None
         assert comp["variants"][0]["delta_drift_distance_m"] is None
+
+        # initial_solution skips short-rail and rail-exit velocity warnings,
+        # while still enforcing RocketPy's rail_length > 0 requirement.
+        air_start = deepcopy(hobby)
+        air_start["rail_length"] = 0.5
+        air_start["terminate_on_apogee"] = True
+        air_start["environment"]["elevation"] = 100.0
+        air_start["initial_solution"] = [
+            0.0,
+            0.0,
+            0.0,
+            500.0,
+            0.0,
+            0.0,
+            5.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ]
+        air_report = _unwrap_data(
+            await client.call_tool(
+                "validate_flight_design", {"flight": air_start}
+            )
+        )
+        assert air_report["valid"] is True
+        assert not any(
+            f["code"] == "RAIL_LENGTH_SHORT" for f in air_report["findings"]
+        )
+
+        air_sim = _unwrap_data(
+            await client.call_tool(
+                "simulate_flight_inline", {"flight": air_start}
+            )
+        )
+        assert not any(
+            "Low rail-exit velocity" in w for w in air_sim["warnings"]
+        )
+
+        air_start_zero_rail = deepcopy(air_start)
+        air_start_zero_rail["rail_length"] = 0.0
+        zr_report = _unwrap_data(
+            await client.call_tool(
+                "validate_flight_design", {"flight": air_start_zero_rail}
+            )
+        )
+        assert zr_report["valid"] is False
+        assert any(
+            f["code"] == "RAIL_LENGTH_INVALID" and f["severity"] == "error"
+            for f in zr_report["findings"]
+        )
+
+        below_ground = deepcopy(air_start)
+        below_ground["initial_solution"][3] = 50.0
+        bg_report = _unwrap_data(
+            await client.call_tool(
+                "validate_flight_design", {"flight": below_ground}
+            )
+        )
+        assert bg_report["valid"] is False
+        assert any(
+            f["code"] == "INITIAL_ALTITUDE_BELOW_GROUND"
+            and f["severity"] == "error"
+            for f in bg_report["findings"]
+        )
+
+
+@pytest.mark.asyncio
+async def test_mcp_initial_solution_elevation_and_timeseries_bounds(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from src.mcp import summaries as mcp_summaries
+    from src.mcp import validation as mcp_validation
+    from src.services.environment import EnvironmentService
+
+    hobby = get_preset_payload("hobby_solid")
+    base_init = [
+        0.0,
+        0.0,
+        0.0,
+        500.0,
+        0.0,
+        0.0,
+        100.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+    mcp_server = build_mcp()
+
+    orig_from_env = EnvironmentService.from_env_model
+
+    def _resolved_elev_service(env_model):
+        svc = orig_from_env(env_model)
+        svc.environment.elevation = 600.0
+        return svc
+
+    async with Client(mcp_server) as client:
+        # Compare against the constructed environment's resolved elevation.
+        resolved_flight = deepcopy(hobby)
+        resolved_flight["environment"]["elevation"] = 0.0
+        resolved_flight["initial_solution"] = list(base_init)
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                mcp_validation.EnvironmentService,
+                "from_env_model",
+                _resolved_elev_service,
+            )
+            report = _unwrap_data(
+                await client.call_tool(
+                    "validate_flight_design", {"flight": resolved_flight}
+                )
+            )
+        assert report["valid"] is False
+        below_findings = [
+            f
+            for f in report["findings"]
+            if f["code"] == "INITIAL_ALTITUDE_BELOW_GROUND"
+        ]
+        assert len(below_findings) == 1
+        assert below_findings[0]["threshold"] == pytest.approx(600.0)
+
+        # numpy.float32 forecast elevation is accepted as a finite real number.
+        def _float32_elev_service(env_model):
+            svc = orig_from_env(env_model)
+            svc.environment.elevation = np.float32(600.0)
+            return svc
+
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                mcp_validation.EnvironmentService,
+                "from_env_model",
+                _float32_elev_service,
+            )
+            f32_below = _unwrap_data(
+                await client.call_tool(
+                    "validate_flight_design", {"flight": resolved_flight}
+                )
+            )
+            f32_above_flight = deepcopy(resolved_flight)
+            f32_above_flight["initial_solution"][3] = 700.0
+            f32_above = _unwrap_data(
+                await client.call_tool(
+                    "validate_flight_design", {"flight": f32_above_flight}
+                )
+            )
+        assert f32_below["valid"] is False
+        f32_below_codes = {f["code"] for f in f32_below["findings"]}
+        assert "ENVIRONMENT_INVALID" not in f32_below_codes
+        f32_bg = [
+            f
+            for f in f32_below["findings"]
+            if f["code"] == "INITIAL_ALTITUDE_BELOW_GROUND"
+        ]
+        assert len(f32_bg) == 1
+        assert f32_bg[0]["threshold"] == pytest.approx(600.0)
+        assert f32_above["valid"] is True
+        assert "ENVIRONMENT_INVALID" not in {
+            f["code"] for f in f32_above["findings"]
+        }
+
+        # Airborne initial_solution skips liftoff TWR checks, keeps MOTOR_MISSING.
+        low_twr_air = deepcopy(hobby)
+        low_twr_air["rocket"]["mass"] = 120.0
+        low_twr_air["environment"]["elevation"] = 100.0
+        low_twr_air["initial_solution"] = list(base_init)
+        low_twr_report = _unwrap_data(
+            await client.call_tool(
+                "validate_flight_design", {"flight": low_twr_air}
+            )
+        )
+        assert "TWR_TOO_LOW" not in {
+            f["code"] for f in low_twr_report["findings"]
+        }
+
+        no_motor_air = deepcopy(low_twr_air)
+        no_motor_air["rocket"]["motor"] = None
+        no_motor_report = _unwrap_data(
+            await client.call_tool(
+                "validate_flight_design", {"flight": no_motor_air}
+            )
+        )
+        assert no_motor_report["valid"] is False
+        assert "MOTOR_MISSING" in {
+            f["code"] for f in no_motor_report["findings"]
+        }
+
+        # Stability margin and CoM use initial_solution[0] when provided.
+        from src.services.rocket import RocketService
+
+        orig_from_rocket = RocketService.from_rocket_model
+
+        def _time_varying_rocket_service(rocket_model):
+            svc = orig_from_rocket(rocket_model)
+            svc.rocket.static_margin = lambda t=0.0: 0.2 if t < 1.0 else 2.0
+            svc.rocket.center_of_mass = lambda t=0.0: -0.5 if t < 1.0 else -0.3
+            return svc
+
+        delayed_stab = deepcopy(hobby)
+        delayed_stab["environment"]["elevation"] = 100.0
+        delayed_stab["initial_solution"] = [5.0, *base_init[1:]]
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                mcp_validation.RocketService,
+                "from_rocket_model",
+                _time_varying_rocket_service,
+            )
+            air_stab_report = _unwrap_data(
+                await client.call_tool(
+                    "validate_flight_design", {"flight": delayed_stab}
+                )
+            )
+            rail_stab_report = _unwrap_data(
+                await client.call_tool(
+                    "validate_flight_design", {"flight": hobby}
+                )
+            )
+        assert air_stab_report["valid"] is True
+        assert (
+            air_stab_report["static_summary"]["initial_static_margin_cal"]
+            == 2.0
+        )
+        assert air_stab_report["static_summary"]["center_of_mass_m"] == -0.3
+        assert "STABILITY_MARGIN_LOW" not in {
+            f["code"] for f in air_stab_report["findings"]
+        }
+        assert rail_stab_report["valid"] is False
+        assert (
+            rail_stab_report["static_summary"]["initial_static_margin_cal"]
+            == 0.2
+        )
+        assert "STABILITY_MARGIN_LOW" in {
+            f["code"] for f in rail_stab_report["findings"]
+        }
+
+        # Unset elevation records ENVIRONMENT_INVALID without TypeError.
+        null_elev_flight = deepcopy(hobby)
+        null_elev_flight["environment"]["elevation"] = None
+        null_elev_flight["initial_solution"] = list(base_init)
+        null_report = _unwrap_data(
+            await client.call_tool(
+                "validate_flight_design", {"flight": null_elev_flight}
+            )
+        )
+        assert null_report["valid"] is False
+        null_codes = {f["code"] for f in null_report["findings"]}
+        assert "ENVIRONMENT_INVALID" in null_codes
+        assert "INITIAL_ALTITUDE_BELOW_GROUND" not in null_codes
+
+        # Positive non-zero t_initial starts and clamps timeseries at t_initial.
+        delayed_start = deepcopy(hobby)
+        delayed_start["terminate_on_apogee"] = True
+        delayed_start["environment"]["elevation"] = 100.0
+        delayed_start["initial_solution"] = [10.0, *base_init[1:]]
+        delayed_sim = _unwrap_data(
+            await client.call_tool(
+                "simulate_flight_inline",
+                {
+                    "flight": delayed_start,
+                    "include_timeseries": ["altitude"],
+                    "max_points": 8,
+                },
+            )
+        )
+        pts = delayed_sim["timeseries"]["altitude"]["points"]
+        assert pts[0][0] == pytest.approx(10.0, abs=1e-3)
+        assert all(t >= 10.0 - 1e-4 for t, _ in pts)
+
+        clamped_delayed = _unwrap_data(
+            await client.call_tool(
+                "get_flight_timeseries",
+                {
+                    "flight": delayed_start,
+                    "metrics": ["altitude"],
+                    "t_start": 0.0,
+                    "t_end": 15.0,
+                },
+            )
+        )
+        clamped_pts = clamped_delayed["altitude"]["points"]
+        assert clamped_pts[0][0] == pytest.approx(10.0, abs=1e-3)
+
+    # Negative t_initial preserves the solved interval before zero.
+    stub_flight = SimpleNamespace(
+        t_initial=-2.0,
+        t_final=4.0,
+        altitude=lambda t: 100.0 + t,
+        rocket=SimpleNamespace(motor=None),
+    )
+    neg_curves = mcp_summaries.extract_flight_timeseries(
+        stub_flight, ["altitude"], max_points=7
+    )
+    neg_pts = neg_curves["altitude"].points
+    assert neg_pts[0][0] == pytest.approx(-2.0)
+    assert any(t < 0.0 for t, _ in neg_pts)
+
+    neg_clamped = mcp_summaries.extract_flight_timeseries(
+        stub_flight, ["altitude"], max_points=7, t_start=-5.0, t_end=1.0
+    )
+    assert neg_clamped["altitude"].points[0][0] == pytest.approx(-2.0)
+    assert neg_clamped["altitude"].points[-1][0] == pytest.approx(1.0)

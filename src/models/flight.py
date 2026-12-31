@@ -1,10 +1,38 @@
 import json
-from typing import Optional, Self, ClassVar, Literal
+import math
+from typing import ClassVar, List, Literal, Optional, Self
 
 from pydantic import BaseModel, Field, field_validator
 from src.models.interface import ApiBaseModel
 from src.models.rocket import RocketModel
 from src.models.environment import EnvironmentModel
+
+
+def _validate_initial_solution(
+    value: Optional[List[float]],
+) -> Optional[List[float]]:
+    if value is None:
+        return None
+    if len(value) != 14:
+        raise ValueError(
+            "initial_solution must contain exactly 14 values: "
+            "[t, x, y, z, vx, vy, vz, e0, e1, e2, e3, w1, w2, w3]."
+        )
+    if not all(math.isfinite(item) for item in value):
+        raise ValueError("initial_solution values must all be finite numbers.")
+    e0, e1, e2, e3 = value[7:11]
+    q_norm = math.sqrt(e0 * e0 + e1 * e1 + e2 * e2 + e3 * e3)
+    if q_norm < 1e-9:
+        raise ValueError(
+            "initial_solution attitude quaternion (indices 7..10) "
+            "must be non-zero."
+        )
+    if abs(q_norm - 1.0) > 1e-2:
+        raise ValueError(
+            "initial_solution attitude quaternion (indices 7..10) "
+            f"must be a unit quaternion (norm={q_norm:.4f})."
+        )
+    return value
 
 
 class FlightModel(ApiBaseModel):
@@ -22,7 +50,14 @@ class FlightModel(ApiBaseModel):
     # Optional parameters
     inclination: float = 90.0
     heading: float = 0.0
-    # TODO: implement initial_solution
+    initial_solution: Optional[List[float]] = Field(
+        default=None,
+        description=(
+            "Optional 14-element initial state vector "
+            "[t, x, y, z, vx, vy, vz, e0, e1, e2, e3, w1, w2, w3] "
+            "in SI units (bypasses launch rail when provided)."
+        ),
+    )
     max_time: Optional[int] = None
     max_time_step: Optional[float] = None
     min_time_step: Optional[int] = None
@@ -30,10 +65,15 @@ class FlightModel(ApiBaseModel):
     atol: Optional[float] = None
     verbose: Optional[bool] = None
 
+    @field_validator('initial_solution')
+    @classmethod
+    def _check_initial_solution(cls, value):
+        return _validate_initial_solution(value)
+
     def get_additional_parameters(self):
         return {
             key: value
-            for key, value in self.dict().items()
+            for key, value in self.model_dump().items()
             if value is not None
             and key
             not in [
@@ -106,12 +146,25 @@ class FlightPartialModel(BaseModel):
     equations_of_motion: Literal['standard', 'solid_propulsion'] = 'standard'
     inclination: float = 90.0
     heading: float = 0.0
+    initial_solution: Optional[List[float]] = Field(
+        default=None,
+        description=(
+            "Optional 14-element initial state vector "
+            "[t, x, y, z, vx, vy, vz, e0, e1, e2, e3, w1, w2, w3] "
+            "in SI units (bypasses launch rail when provided)."
+        ),
+    )
     max_time: Optional[int] = None
     max_time_step: Optional[float] = None
     min_time_step: Optional[int] = None
     rtol: Optional[float] = None
     atol: Optional[float] = None
     verbose: Optional[bool] = None
+
+    @field_validator('initial_solution')
+    @classmethod
+    def _check_initial_solution(cls, value):
+        return _validate_initial_solution(value)
 
     def assemble(
         self,

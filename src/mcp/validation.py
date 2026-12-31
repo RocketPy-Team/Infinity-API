@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import numbers
 
 from fastapi import HTTPException
 from rocketpy.motors.empty_motor import EmptyMotor
@@ -23,8 +24,29 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
     """Validate schema, RocketPy construction, and static flight margins."""
     findings: list[ValidationFinding] = []
 
+    resolved_elevation: float | None = None
     try:
-        EnvironmentService.from_env_model(flight_model.environment)
+        env_service = EnvironmentService.from_env_model(
+            flight_model.environment
+        )
+        raw_elev = getattr(env_service.environment, "elevation", None)
+        if isinstance(raw_elev, numbers.Real) and not isinstance(
+            raw_elev, bool
+        ):
+            elev_val = float(raw_elev)
+            if math.isfinite(elev_val):
+                resolved_elevation = elev_val
+        if resolved_elevation is None:
+            findings.append(
+                ValidationFinding(
+                    severity="error",
+                    code="ENVIRONMENT_INVALID",
+                    message=(
+                        "Environment elevation must be a finite number "
+                        f"(got {raw_elev!r})."
+                    ),
+                )
+            )
     except (HTTPException, ValueError, TypeError) as exc:
         detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
         findings.append(
@@ -67,12 +89,17 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
     static_margin = None
     com = None
     cp = None
+    t0 = (
+        float(flight_model.initial_solution[0])
+        if flight_model.initial_solution is not None
+        else 0.0
+    )
     try:
-        sm_val = float(rocket.static_margin(0))
+        sm_val = float(rocket.static_margin(t0))
         if math.isfinite(sm_val):
             raw_static_margin = sm_val
             static_margin = round(sm_val, 3)
-        com_val = float(rocket.center_of_mass(0))
+        com_val = float(rocket.center_of_mass(t0))
         if math.isfinite(com_val):
             com = round(com_val, 4)
         cp_val = float(rocket.cp_position(0))
@@ -104,7 +131,7 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
                 ),
             )
         )
-    elif avg_twr <= 1.0:
+    elif flight_model.initial_solution is None and avg_twr <= 1.0:
         findings.append(
             ValidationFinding(
                 severity="error",
@@ -117,7 +144,7 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
                 threshold=1.0,
             )
         )
-    elif avg_twr < 5.0:
+    elif flight_model.initial_solution is None and avg_twr < 5.0:
         findings.append(
             ValidationFinding(
                 severity="warning",
@@ -185,7 +212,10 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
                 threshold=0.0,
             )
         )
-    elif flight_model.rail_length < 1.0:
+    elif (
+        flight_model.initial_solution is None
+        and flight_model.rail_length < 1.0
+    ):
         findings.append(
             ValidationFinding(
                 severity="warning",
@@ -198,6 +228,26 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
                 threshold=1.0,
             )
         )
+
+    if (
+        flight_model.initial_solution is not None
+        and resolved_elevation is not None
+    ):
+        initial_z = flight_model.initial_solution[3]
+        if initial_z < resolved_elevation:
+            findings.append(
+                ValidationFinding(
+                    severity="error",
+                    code="INITIAL_ALTITUDE_BELOW_GROUND",
+                    message=(
+                        f"Initial altitude ({initial_z:.2f} m ASL) is below "
+                        "launch site elevation "
+                        f"({resolved_elevation:.2f} m ASL)."
+                    ),
+                    value=float(initial_z),
+                    threshold=float(resolved_elevation),
+                )
+            )
 
     parachutes = flight_model.rocket.parachutes or []
     if not parachutes and not flight_model.terminate_on_apogee:
