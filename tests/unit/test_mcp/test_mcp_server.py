@@ -739,6 +739,54 @@ async def test_mcp_initial_solution_elevation_and_timeseries_bounds(
             f["code"] for f in no_motor_report["findings"]
         }
 
+        # Stability margin and CoM use initial_solution[0] when provided.
+        from src.services.rocket import RocketService
+
+        orig_from_rocket = RocketService.from_rocket_model
+
+        def _time_varying_rocket_service(rocket_model):
+            svc = orig_from_rocket(rocket_model)
+            svc.rocket.static_margin = lambda t=0.0: 0.2 if t < 1.0 else 2.0
+            svc.rocket.center_of_mass = lambda t=0.0: -0.5 if t < 1.0 else -0.3
+            return svc
+
+        delayed_stab = deepcopy(hobby)
+        delayed_stab["environment"]["elevation"] = 100.0
+        delayed_stab["initial_solution"] = [5.0, *base_init[1:]]
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                mcp_validation.RocketService,
+                "from_rocket_model",
+                _time_varying_rocket_service,
+            )
+            air_stab_report = _unwrap_data(
+                await client.call_tool(
+                    "validate_flight_design", {"flight": delayed_stab}
+                )
+            )
+            rail_stab_report = _unwrap_data(
+                await client.call_tool(
+                    "validate_flight_design", {"flight": hobby}
+                )
+            )
+        assert air_stab_report["valid"] is True
+        assert (
+            air_stab_report["static_summary"]["initial_static_margin_cal"]
+            == 2.0
+        )
+        assert air_stab_report["static_summary"]["center_of_mass_m"] == -0.3
+        assert "STABILITY_MARGIN_LOW" not in {
+            f["code"] for f in air_stab_report["findings"]
+        }
+        assert rail_stab_report["valid"] is False
+        assert (
+            rail_stab_report["static_summary"]["initial_static_margin_cal"]
+            == 0.2
+        )
+        assert "STABILITY_MARGIN_LOW" in {
+            f["code"] for f in rail_stab_report["findings"]
+        }
+
         # Unset elevation records ENVIRONMENT_INVALID without TypeError.
         null_elev_flight = deepcopy(hobby)
         null_elev_flight["environment"]["elevation"] = None

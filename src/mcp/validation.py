@@ -89,12 +89,17 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
     static_margin = None
     com = None
     cp = None
+    t0 = (
+        float(flight_model.initial_solution[0])
+        if flight_model.initial_solution is not None
+        else 0.0
+    )
     try:
-        sm_val = float(rocket.static_margin(0))
+        sm_val = float(rocket.static_margin(t0))
         if math.isfinite(sm_val):
             raw_static_margin = sm_val
             static_margin = round(sm_val, 3)
-        com_val = float(rocket.center_of_mass(0))
+        com_val = float(rocket.center_of_mass(t0))
         if math.isfinite(com_val):
             com = round(com_val, 4)
         cp_val = float(rocket.cp_position(0))

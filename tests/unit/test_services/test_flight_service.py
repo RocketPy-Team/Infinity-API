@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import warnings
 
+from fastapi import HTTPException
 import pytest
 import rocketpy
 from rocketpy import (
@@ -17,6 +18,7 @@ from rocketpy import (
     TankGeometry,
 )
 
+from src.controllers.flight import FlightController
 from src.models.environment import EnvironmentModel
 from src.models.flight import FlightModel
 from src.models.motor import MotorKinds, MotorModel
@@ -574,3 +576,42 @@ def test_flight_rpy_roundtrip_preserves_initial_solution():
     _, _, _, native_rail_out = restored_native_rail.extract_models()
     assert restored_native_rail.flight._initial_solution_given is False
     assert native_rail_out.initial_solution is None
+
+
+@pytest.mark.asyncio
+async def test_import_flight_from_rpy_invalid_initial_solution_returns_422():
+    init_sol = [
+        5.0,
+        0.0,
+        0.0,
+        500.0,
+        0.0,
+        0.0,
+        100.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+    payload = _sample_flight_model().model_dump()
+    payload["terminate_on_apogee"] = True
+    payload["initial_solution"] = init_sol
+    model = FlightModel(**payload)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        service = FlightService.from_flight_model(model)
+
+    rpy_data = json.loads(service.get_flight_rpy())
+    rpy_data["initial_solution_given"] = True
+    rpy_data["simulation"]["initial_solution"][7:11] = [2.0, 0.0, 0.0, 0.0]
+
+    with pytest.raises(HTTPException) as exc_info:
+        await FlightController().import_flight_from_rpy(
+            json.dumps(rpy_data).encode()
+        )
+    assert exc_info.value.status_code == 422
+    assert "quaternion" in str(exc_info.value.detail).lower()

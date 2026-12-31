@@ -216,13 +216,12 @@ class FlightController(ControllerBase):
         """
         try:
             flight_service = FlightService.from_rpy(content)
+            env, motor, rocket, flight = flight_service.extract_models()
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Invalid .rpy file: {exc}",
             ) from exc
-
-        env, motor, rocket, flight = flight_service.extract_models()
 
         env_id = await self._persist_model(EnvironmentModel, env)
         motor_id = await self._persist_model(MotorModel, motor)
