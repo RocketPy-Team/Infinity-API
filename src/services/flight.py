@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 import json
 import math
+import numbers
 import os
 import tempfile
 from typing import Self, Tuple
@@ -129,20 +130,20 @@ class FlightService:
 
         out_of_rail_idx = getattr(flight, "out_of_rail_time_index", None)
         if (
-            isinstance(out_of_rail_idx, (int, float))
+            isinstance(out_of_rail_idx, numbers.Real)
             and not isinstance(out_of_rail_idx, bool)
             and out_of_rail_idx > 0
         ):
             return False
 
         env_elev = getattr(getattr(flight, "env", None), "elevation", 0.0)
-        elev = (
-            float(env_elev)
-            if isinstance(env_elev, (int, float))
-            and not isinstance(env_elev, bool)
-            and math.isfinite(env_elev)
-            else 0.0
-        )
+        elev = 0.0
+        if isinstance(env_elev, numbers.Real) and not isinstance(
+            env_elev, bool
+        ):
+            elev_val = float(env_elev)
+            if math.isfinite(elev_val):
+                elev = elev_val
 
         deltas = (
             raw[0],

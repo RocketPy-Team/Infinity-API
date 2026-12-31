@@ -617,6 +617,8 @@ async def test_mcp_initial_solution_elevation_and_timeseries_bounds(
 ):
     from types import SimpleNamespace
 
+    import numpy as np
+
     from src.mcp import summaries as mcp_summaries
     from src.mcp import validation as mcp_validation
     from src.services.environment import EnvironmentService
@@ -671,6 +673,71 @@ async def test_mcp_initial_solution_elevation_and_timeseries_bounds(
         ]
         assert len(below_findings) == 1
         assert below_findings[0]["threshold"] == pytest.approx(600.0)
+
+        # numpy.float32 forecast elevation is accepted as a finite real number.
+        def _float32_elev_service(env_model):
+            svc = orig_from_env(env_model)
+            svc.environment.elevation = np.float32(600.0)
+            return svc
+
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                mcp_validation.EnvironmentService,
+                "from_env_model",
+                _float32_elev_service,
+            )
+            f32_below = _unwrap_data(
+                await client.call_tool(
+                    "validate_flight_design", {"flight": resolved_flight}
+                )
+            )
+            f32_above_flight = deepcopy(resolved_flight)
+            f32_above_flight["initial_solution"][3] = 700.0
+            f32_above = _unwrap_data(
+                await client.call_tool(
+                    "validate_flight_design", {"flight": f32_above_flight}
+                )
+            )
+        assert f32_below["valid"] is False
+        f32_below_codes = {f["code"] for f in f32_below["findings"]}
+        assert "ENVIRONMENT_INVALID" not in f32_below_codes
+        f32_bg = [
+            f
+            for f in f32_below["findings"]
+            if f["code"] == "INITIAL_ALTITUDE_BELOW_GROUND"
+        ]
+        assert len(f32_bg) == 1
+        assert f32_bg[0]["threshold"] == pytest.approx(600.0)
+        assert f32_above["valid"] is True
+        assert "ENVIRONMENT_INVALID" not in {
+            f["code"] for f in f32_above["findings"]
+        }
+
+        # Airborne initial_solution skips liftoff TWR checks, keeps MOTOR_MISSING.
+        low_twr_air = deepcopy(hobby)
+        low_twr_air["rocket"]["mass"] = 120.0
+        low_twr_air["environment"]["elevation"] = 100.0
+        low_twr_air["initial_solution"] = list(base_init)
+        low_twr_report = _unwrap_data(
+            await client.call_tool(
+                "validate_flight_design", {"flight": low_twr_air}
+            )
+        )
+        assert "TWR_TOO_LOW" not in {
+            f["code"] for f in low_twr_report["findings"]
+        }
+
+        no_motor_air = deepcopy(low_twr_air)
+        no_motor_air["rocket"]["motor"] = None
+        no_motor_report = _unwrap_data(
+            await client.call_tool(
+                "validate_flight_design", {"flight": no_motor_air}
+            )
+        )
+        assert no_motor_report["valid"] is False
+        assert "MOTOR_MISSING" in {
+            f["code"] for f in no_motor_report["findings"]
+        }
 
         # Unset elevation records ENVIRONMENT_INVALID without TypeError.
         null_elev_flight = deepcopy(hobby)

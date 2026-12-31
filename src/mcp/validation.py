@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import numbers
 
 from fastapi import HTTPException
 from rocketpy.motors.empty_motor import EmptyMotor
@@ -29,13 +30,13 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
             flight_model.environment
         )
         raw_elev = getattr(env_service.environment, "elevation", None)
-        if (
-            isinstance(raw_elev, (int, float))
-            and not isinstance(raw_elev, bool)
-            and math.isfinite(raw_elev)
+        if isinstance(raw_elev, numbers.Real) and not isinstance(
+            raw_elev, bool
         ):
-            resolved_elevation = float(raw_elev)
-        else:
+            elev_val = float(raw_elev)
+            if math.isfinite(elev_val):
+                resolved_elevation = elev_val
+        if resolved_elevation is None:
             findings.append(
                 ValidationFinding(
                     severity="error",
@@ -125,7 +126,7 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
                 ),
             )
         )
-    elif avg_twr <= 1.0:
+    elif flight_model.initial_solution is None and avg_twr <= 1.0:
         findings.append(
             ValidationFinding(
                 severity="error",
@@ -138,7 +139,7 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
                 threshold=1.0,
             )
         )
-    elif avg_twr < 5.0:
+    elif flight_model.initial_solution is None and avg_twr < 5.0:
         findings.append(
             ValidationFinding(
                 severity="warning",
