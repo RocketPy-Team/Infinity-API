@@ -23,8 +23,29 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
     """Validate schema, RocketPy construction, and static flight margins."""
     findings: list[ValidationFinding] = []
 
+    resolved_elevation: float | None = None
     try:
-        EnvironmentService.from_env_model(flight_model.environment)
+        env_service = EnvironmentService.from_env_model(
+            flight_model.environment
+        )
+        raw_elev = getattr(env_service.environment, "elevation", None)
+        if (
+            isinstance(raw_elev, (int, float))
+            and not isinstance(raw_elev, bool)
+            and math.isfinite(raw_elev)
+        ):
+            resolved_elevation = float(raw_elev)
+        else:
+            findings.append(
+                ValidationFinding(
+                    severity="error",
+                    code="ENVIRONMENT_INVALID",
+                    message=(
+                        "Environment elevation must be a finite number "
+                        f"(got {raw_elev!r})."
+                    ),
+                )
+            )
     except (HTTPException, ValueError, TypeError) as exc:
         detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
         findings.append(
@@ -202,20 +223,23 @@ def validate_flight_model(flight_model: FlightModel) -> ValidationReport:
             )
         )
 
-    if flight_model.initial_solution is not None:
+    if (
+        flight_model.initial_solution is not None
+        and resolved_elevation is not None
+    ):
         initial_z = flight_model.initial_solution[3]
-        elevation = flight_model.environment.elevation
-        if initial_z < elevation:
+        if initial_z < resolved_elevation:
             findings.append(
                 ValidationFinding(
                     severity="error",
                     code="INITIAL_ALTITUDE_BELOW_GROUND",
                     message=(
                         f"Initial altitude ({initial_z:.2f} m ASL) is below "
-                        f"launch site elevation ({elevation:.2f} m ASL)."
+                        "launch site elevation "
+                        f"({resolved_elevation:.2f} m ASL)."
                     ),
                     value=float(initial_z),
-                    threshold=float(elevation),
+                    threshold=float(resolved_elevation),
                 )
             )
 

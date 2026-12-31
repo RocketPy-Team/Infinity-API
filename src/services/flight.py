@@ -11,6 +11,7 @@ from rocketpy.simulation.flight import Flight as RocketPyFlight
 from rocketpy.simulation.flight_data_exporter import FlightDataExporter
 from rocketpy._encoders import RocketPyEncoder, RocketPyDecoder
 from rocketpy.mathutils.function import Function
+from rocketpy.tools import euler313_to_quaternions
 from rocketpy.motors.solid_motor import SolidMotor
 from rocketpy.motors.liquid_motor import LiquidMotor
 from rocketpy.motors.hybrid_motor import HybridMotor
@@ -110,7 +111,77 @@ class FlightService:
         )
         if not isinstance(flight, RocketPyFlight):
             raise ValueError("File does not contain a RocketPy Flight object")
+        explicit_flag = data.get("initial_solution_given")
+        if isinstance(explicit_flag, bool):
+            flight._initial_solution_given = explicit_flag
+        else:
+            flight._initial_solution_given = cls._infer_initial_solution_given(
+                flight
+            )
         return cls(flight=flight)
+
+    @staticmethod
+    def _infer_initial_solution_given(flight: RocketPyFlight) -> bool:
+        """Infer explicit initial_solution provenance for native .rpy files."""
+        raw = getattr(flight, "initial_solution", None)
+        if raw is None or len(raw) != 14:
+            return False
+
+        out_of_rail_idx = getattr(flight, "out_of_rail_time_index", None)
+        if (
+            isinstance(out_of_rail_idx, (int, float))
+            and not isinstance(out_of_rail_idx, bool)
+            and out_of_rail_idx > 0
+        ):
+            return False
+
+        env_elev = getattr(getattr(flight, "env", None), "elevation", 0.0)
+        elev = (
+            float(env_elev)
+            if isinstance(env_elev, (int, float))
+            and not isinstance(env_elev, bool)
+            and math.isfinite(env_elev)
+            else 0.0
+        )
+
+        deltas = (
+            raw[0],
+            raw[1],
+            raw[2],
+            raw[3] - elev,
+            raw[4],
+            raw[5],
+            raw[6],
+            raw[11],
+            raw[12],
+            raw[13],
+        )
+        if any(abs(float(delta)) > 1e-6 for delta in deltas):
+            return True
+
+        phi_init = 0.0
+        rocket = getattr(flight, "rocket", None)
+        rail_buttons = getattr(rocket, "rail_buttons", None)
+        if rail_buttons:
+            ang = rail_buttons[0].component.angular_position_rad
+            csys = getattr(rocket, "_csys", 1)
+            phi_init = ang if csys == 1 else 2 * math.pi - ang
+
+        psi_init = math.radians(-float(getattr(flight, "heading", 0.0)))
+        theta_init = math.radians(
+            float(getattr(flight, "inclination", 90.0)) - 90.0
+        )
+        expected_q = euler313_to_quaternions(phi_init, theta_init, psi_init)
+        actual_q = tuple(float(v) for v in raw[7:11])
+        same_q = all(
+            math.isclose(a, b, abs_tol=1e-5)
+            for a, b in zip(actual_q, expected_q)
+        )
+        neg_q = all(
+            math.isclose(a, -b, abs_tol=1e-5)
+            for a, b in zip(actual_q, expected_q)
+        )
+        return not (same_q or neg_q)
 
     @property
     def flight(self) -> RocketPyFlight:
@@ -749,8 +820,14 @@ class FlightService:
         Returns:
             bytes (UTF-8 encoded JSON)
         """
+        payload = {
+            "simulation": self.flight,
+            "initial_solution_given": bool(
+                getattr(self.flight, "_initial_solution_given", False)
+            ),
+        }
         return json.dumps(
-            {"simulation": self.flight},
+            payload,
             cls=RocketPyEncoder,
             indent=2,
             include_outputs=False,

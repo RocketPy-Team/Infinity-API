@@ -1,6 +1,7 @@
 """End-to-end service tests against the real rocketpy 1.14.x package."""
 
 from datetime import datetime, timezone
+import json
 import math
 from pathlib import Path
 import warnings
@@ -506,3 +507,70 @@ def test_initial_solution_accepts_rounded_unit_quaternion():
     model = FlightModel(**payload)
     assert model.initial_solution is not None
     assert len(model.initial_solution) == 14
+
+
+def test_flight_rpy_roundtrip_preserves_initial_solution():
+    init_sol = [
+        5.0,
+        0.0,
+        0.0,
+        500.0,
+        0.0,
+        0.0,
+        100.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ]
+    base_model = _sample_flight_model()
+    air_payload = base_model.model_dump()
+    air_payload["terminate_on_apogee"] = True
+    air_payload["initial_solution"] = init_sol
+    air_model = FlightModel(**air_payload)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        air_service = FlightService.from_flight_model(air_model)
+
+    air_rpy = air_service.get_flight_rpy()
+    restored_air = FlightService.from_rpy(air_rpy)
+    _, _, _, air_out = restored_air.extract_models()
+    assert restored_air.flight._initial_solution_given is True
+    assert air_out.initial_solution == pytest.approx(init_sol)
+
+    # Simulate a native RocketPy .rpy without top-level provenance flag.
+    native_air = json.loads(air_rpy)
+    native_air.pop("initial_solution_given", None)
+    restored_native_air = FlightService.from_rpy(
+        json.dumps(native_air).encode()
+    )
+    _, _, _, native_air_out = restored_native_air.extract_models()
+    assert restored_native_air.flight._initial_solution_given is True
+    assert native_air_out.initial_solution == pytest.approx(init_sol)
+
+    # Ordinary rail-launch flight stays initial_solution=None in both modes.
+    rail_payload = base_model.model_dump()
+    rail_payload["terminate_on_apogee"] = True
+    rail_model = FlightModel(**rail_payload)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rail_service = FlightService.from_flight_model(rail_model)
+
+    rail_rpy = rail_service.get_flight_rpy()
+    restored_rail = FlightService.from_rpy(rail_rpy)
+    _, _, _, rail_out = restored_rail.extract_models()
+    assert restored_rail.flight._initial_solution_given is False
+    assert rail_out.initial_solution is None
+
+    native_rail = json.loads(rail_rpy)
+    native_rail.pop("initial_solution_given", None)
+    restored_native_rail = FlightService.from_rpy(
+        json.dumps(native_rail).encode()
+    )
+    _, _, _, native_rail_out = restored_native_rail.extract_models()
+    assert restored_native_rail.flight._initial_solution_given is False
+    assert native_rail_out.initial_solution is None

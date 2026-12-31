@@ -175,9 +175,24 @@ def extract_flight_timeseries(
     t_end: Optional[float] = None,
 ) -> dict[str, TimeseriesCurve]:
     """Sample requested flight curves evenly without dumping raw arrays."""
-    t_final = _safe_float(getattr(rocketpy_flight, "t_final", 0.0), 0.0) or 0.0
-    start = 0.0 if t_start is None else min(t_final, max(0.0, float(t_start)))
-    end = t_final if t_end is None else min(t_final, max(0.0, float(t_end)))
+    t_initial = _safe_float(getattr(rocketpy_flight, "t_initial", 0.0), 0.0)
+    if t_initial is None:
+        t_initial = 0.0
+    t_final = _safe_float(
+        getattr(rocketpy_flight, "t_final", t_initial), t_initial
+    )
+    if t_final is None or t_final < t_initial:
+        t_final = t_initial
+    start = (
+        t_initial
+        if t_start is None
+        else min(t_final, max(t_initial, float(t_start)))
+    )
+    end = (
+        t_final
+        if t_end is None
+        else min(t_final, max(t_initial, float(t_end)))
+    )
     if end < start:
         start, end = end, start
 
